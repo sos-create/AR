@@ -88,6 +88,7 @@ class StereoSceneView(
     var onExit: (() -> Unit)? = null
     var onRecenter: (() -> Unit)? = null
     var onPanelTap: ((Float, Float) -> Unit)? = null
+    var onPanelScroll: ((Float) -> Unit)? = null
     var onHomeAction: ((String) -> Unit)? = null
 
     init {
@@ -149,7 +150,8 @@ class StereoSceneView(
         pointerX = input.x
         pointerY = input.y
         pointerVisible = input.gesture == "Pointing_Up" ||
-            input.gesture == "Open_Palm" || input.pinch
+            input.gesture == "Open_Palm" ||
+            input.gesture == "Closed_Fist" || input.pinch
 
         if (input.twoHandSpread != null) {
             val previous = lastSpread
@@ -160,6 +162,16 @@ class StereoSceneView(
             lastSpread = input.twoHandSpread
         } else {
             lastSpread = null
+        }
+
+        if (sceneKind == SceneKind.SPACE &&
+            input.gesture == "Closed_Fist" &&
+            lastGesture == "Closed_Fist"
+        ) {
+            val verticalDelta = input.y - lastHandY
+            if (kotlin.math.abs(verticalDelta) > 0.002f) {
+                dispatchPanelScroll(input.x, input.y, verticalDelta)
+            }
         }
 
         if (input.pinch) {
@@ -596,6 +608,21 @@ class StereoSceneView(
                 x > 0.66f -> homeAppsPage = (homeAppsPage + 1).coerceAtMost(totalPages - 1)
             }
             invalidate()
+        }
+    }
+
+    private fun dispatchPanelScroll(x: Float, y: Float, verticalDelta: Float) {
+        if (width <= 0 || height <= 0) return
+
+        val inLeft = x < 0.5f
+        val eye = eyeRect(inLeft)
+        val localX = if (inLeft) x * 2f else (x - 0.5f) * 2f
+        val px = eye.left + eye.width() * localX
+        val py = eye.top + eye.height() * y.coerceIn(0f, 1f)
+        val panel = panelRect(eye, inLeft)
+
+        if (panel.contains(px, py)) {
+            onPanelScroll?.invoke(verticalDelta)
         }
     }
 
