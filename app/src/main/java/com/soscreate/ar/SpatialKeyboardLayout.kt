@@ -49,13 +49,14 @@ object SpatialKeyboardLayout {
         val headerBottom = 0.205f
         val rowHeight = 0.178f
         return rows.flatMapIndexed { rowIndex, row ->
-            val totalWeight = row.sumOf { it.weight.toDouble() }.toFloat().coerceAtLeast(0.01f)
+            val rowKeys = row.keys
+            val totalWeight = rowKeys.sumOf { it.weight.toDouble() }.toFloat().coerceAtLeast(0.01f)
             val inset = row.inset
             val usableWidth = 1f - inset * 2f
             val gap = 0.008f
-            val totalGap = gap * (row.size - 1).coerceAtLeast(0)
+            val totalGap = gap * (rowKeys.size - 1).coerceAtLeast(0)
             var cursor = inset
-            row.map { item ->
+            rowKeys.map { item ->
                 val width = (usableWidth - totalGap) * item.weight / totalWeight
                 SpatialKey(
                     label = item.label,
