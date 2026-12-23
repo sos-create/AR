@@ -21,13 +21,27 @@ object HandGestureLogic {
         verticalPosition: Float
     ): Pair<Float, Float> {
         require(frameWidth > 0 && frameHeight > 0) { "Frame dimensions must be positive" }
+        val (mappedX, mappedY) = mapToVisibleCropUnclamped(
+            frameWidth, frameHeight, x, y, verticalPosition
+        )
+        return mappedX.coerceIn(0f, 1f) to mappedY.coerceIn(0f, 1f)
+    }
+
+    fun mapToVisibleCropUnclamped(
+        frameWidth: Int,
+        frameHeight: Int,
+        x: Float,
+        y: Float,
+        verticalPosition: Float
+    ): Pair<Float, Float> {
+        require(frameWidth > 0 && frameHeight > 0) { "Frame dimensions must be positive" }
         val side = min(frameWidth, frameHeight) * CAMERA_CROP_SCALE
         val maxX = frameWidth - side
         val maxY = frameHeight - side
         val left = maxX / 2f
         val top = maxY * verticalPosition.coerceIn(0f, 1f)
-        val mappedX = ((x * frameWidth - left) / side).coerceIn(0f, 1f)
-        val mappedY = ((y * frameHeight - top) / side).coerceIn(0f, 1f)
+        val mappedX = (x * frameWidth - left) / side
+        val mappedY = (y * frameHeight - top) / side
         return mappedX to mappedY
     }
 
