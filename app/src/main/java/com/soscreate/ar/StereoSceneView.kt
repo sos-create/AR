@@ -12,10 +12,16 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import kotlin.math.hypot
 import kotlin.math.min
 
 enum class SceneKind { HOME, SPACE }
+
+data class VrAppItem(
+    val label: String,
+    val packageName: String
+)
 
 class StereoSceneView(
     context: Context,
@@ -65,16 +71,35 @@ class StereoSceneView(
     private var panelOffsetX = 0f
     private var panelOffsetY = 0f
 
+    private var homePage = 0
+    private var homeAppsPage = 0
+    private var installedApps: List<VrAppItem> = emptyList()
+
     private var cameraStatus = "Ожидание камеры"
+
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+    private var touchDownX = 0f
+    private var touchDownY = 0f
+    private var lastTouchX = 0f
+    private var lastTouchY = 0f
+    private var touchMoved = false
+    private var previousTouchDistance = 0f
 
     var onExit: (() -> Unit)? = null
     var onRecenter: (() -> Unit)? = null
     var onPanelTap: ((Float, Float) -> Unit)? = null
+    var onHomeAction: ((String) -> Unit)? = null
 
     init {
         isFocusable = true
         isClickable = true
         setBackgroundColor(Color.BLACK)
+    }
+
+    fun setInstalledApps(apps: List<VrAppItem>) {
+        installedApps = apps
+        homeAppsPage = 0
+        invalidate()
     }
 
     fun setCameraFrame(bitmap: Bitmap) {
@@ -123,12 +148,14 @@ class StereoSceneView(
     fun onHandInput(input: HandInput) {
         pointerX = input.x
         pointerY = input.y
-        pointerVisible = input.gesture == "Pointing_Up" || input.pinch
+        pointerVisible = input.gesture == "Pointing_Up" ||
+            input.gesture == "Open_Palm" || input.pinch
 
         if (input.twoHandSpread != null) {
             val previous = lastSpread
             if (previous != null && previous > 0.01f) {
-                panelScale = (panelScale * (input.twoHandSpread / previous)).coerceIn(0.58f, 1.65f)
+                val ratio = (input.twoHandSpread / previous).coerceIn(0.90f, 1.10f)
+                panelScale = (panelScale * ratio).coerceIn(0.58f, 1.65f)
             }
             lastSpread = input.twoHandSpread
         } else {
@@ -185,28 +212,39 @@ class StereoSceneView(
         drawEye(canvas, leftEye, true)
         drawEye(canvas, rightEye, false)
 
-        textPaint.textSize = dp(10f)
+        textPaint.textSize = dp(9f)
         textPaint.color = Color.argb(210, 224, 228, 245)
-        val status = cameraStatus + "  •  " + when (ARSettings.backgroundMode(context)) {
+        val status = cameraStatus.take(54) + "  •  " + when (ARSettings.backgroundMode(context)) {
             BackgroundMode.CAMERA -> "камера"
             BackgroundMode.DARK -> "тёмный фон"
             BackgroundMode.STARS -> "звёзды"
             BackgroundMode.BLUE -> "синий фон"
             BackgroundMode.IMAGE -> "свой фон"
         }
-        canvas.drawText(status, dp(12f), height - dp(12f), textPaint)
+        canvas.drawText(status, dp(12f), height - dp(10f), textPaint)
     }
 
     private fun drawEye(canvas: Canvas, eye: RectF, leftEye: Boolean) {
-        val save = canvas.save()
+        val clipSave = canvas.save()
         canvas.clipRect(eye)
-        drawEnvironment(canvas, eye, leftEye)
 
-        val panel = panelRect(eye, leftEye)
-        drawPanel(canvas, panel)
+        if (ARSettings.backgroundMode(context) == BackgroundMode.CAMERA) {
+            drawEnvironment(canvas, eye, leftEye)
+        } else {
+            val environmentSave = canvas.save()
+            canvas.rotate(-roll, eye.centerX(), eye.centerY())
+            drawEnvironment(canvas, eye, leftEye)
+            canvas.restoreToCount(environmentSave)
+        }
+
+        val panelSave = canvas.save()
+        canvas.rotate(-roll, eye.centerX(), eye.centerY())
+        drawPanel(canvas, panelRect(eye, leftEye))
+        canvas.restoreToCount(panelSave)
+
         drawPointer(canvas, eye)
         canvas.drawRoundRect(eye, dp(8f), dp(8f), borderPaint)
-        canvas.restoreToCount(save)
+        canvas.restoreToCount(clipSave)
     }
 
     private fun drawEnvironment(canvas: Canvas, eye: RectF, leftEye: Boolean) {
@@ -229,9 +267,13 @@ class StereoSceneView(
             BackgroundMode.DARK -> canvas.drawRect(eye, fill(Color.rgb(3, 4, 9)))
             BackgroundMode.STARS -> {
                 canvas.drawRect(eye, fill(Color.rgb(5, 7, 18)))
-                for (i in 0 until 54) {
-                    val x = eye.left + eye.width() * (((i * 37) % 97) / 97f)
-                    val y = eye.top + eye.height() * (((i * 61 + 17) % 101) / 101f)
+                val shiftX = yaw / 180f * eye.width() * 0.38f
+                val shiftY = pitch / 90f * eye.height() * 0.28f
+                for (i in 0 until 84) {
+                    val rawX = (((i * 37) % 97) / 97f) * eye.width() - shiftX
+                    val rawY = (((i * 61 + 17) % 101) / 101f) * eye.height() - shiftY
+                    val x = eye.left + ((rawX % eye.width()) + eye.width()) % eye.width()
+                    val y = eye.top + ((rawY % eye.height()) + eye.height()) % eye.height()
                     fillPaint.color = Color.argb(90 + (i % 5) * 28, 220, 226, 255)
                     canvas.drawCircle(x, y, dp(if (i % 7 == 0) 1.7f else 0.8f), fillPaint)
                 }
@@ -281,7 +323,7 @@ class StereoSceneView(
         canvas.drawRoundRect(panel, dp(11f), dp(11f), fillPaint)
 
         val image = panelFrame
-        if (image != null && !image.isRecycled) {
+        if (sceneKind == SceneKind.SPACE && image != null && !image.isRecycled) {
             val inner = RectF(
                 panel.left + dp(2f),
                 panel.top + dp(2f),
@@ -305,42 +347,153 @@ class StereoSceneView(
         fillPaint.color = Color.rgb(16, 20, 36)
         canvas.drawRoundRect(panel, dp(10f), dp(10f), fillPaint)
 
+        if (sceneKind == SceneKind.HOME && homePage == 1) {
+            drawAppsPanel(canvas, panel)
+            return
+        }
+
         titlePaint.textSize = panel.width() * 0.052f
         canvas.drawText(
             if (sceneKind == SceneKind.HOME) "AR HEADSET" else "AR SPACE",
             panel.left + panel.width() * 0.06f,
-            panel.top + panel.height() * 0.22f,
+            panel.top + panel.height() * 0.20f,
             titlePaint
         )
-        textPaint.textSize = panel.width() * 0.025f
+        textPaint.textSize = panel.width() * 0.024f
         textPaint.color = Color.rgb(197, 202, 224)
         canvas.drawText(
-            if (sceneKind == SceneKind.HOME) "Стереоскопический режим" else "Виртуальная панель 16:9",
+            if (sceneKind == SceneKind.HOME) "Главное меню" else "Виртуальная панель 16:9",
             panel.left + panel.width() * 0.06f,
-            panel.top + panel.height() * 0.34f,
+            panel.top + panel.height() * 0.31f,
             textPaint
         )
 
-        val labels = listOf("Браузер", "Приложения", "Настройки")
-        val tileWidth = panel.width() * 0.25f
-        val tileHeight = panel.height() * 0.30f
-        val startX = panel.left + panel.width() * 0.06f
-        val top = panel.top + panel.height() * 0.48f
-        labels.forEachIndexed { index, label ->
-            val left = startX + index * tileWidth * 1.12f
-            val tile = RectF(left, top, left + tileWidth, top + tileHeight)
-            fillPaint.color = Color.rgb(37, 43, 68)
-            canvas.drawRoundRect(tile, dp(8f), dp(8f), fillPaint)
-            hintPaint.textSize = panel.width() * 0.025f
-            canvas.drawText(label, tile.left + dp(7f), tile.centerY(), hintPaint)
+        if (sceneKind == SceneKind.HOME) {
+            drawActionTile(canvas, panel, 0.04f, 0.38f, 0.48f, 0.64f, "Браузер", "Открыть интернет")
+            drawActionTile(canvas, panel, 0.52f, 0.38f, 0.96f, 0.64f, "Приложения", "Выбрать приложение")
+            drawActionTile(canvas, panel, 0.04f, 0.68f, 0.48f, 0.94f, "Настройки", "Оптика и фон")
+            drawActionTile(canvas, panel, 0.52f, 0.68f, 0.96f, 0.94f, "Выход", "Вернуться в Android")
+            hintPaint.textSize = panel.width() * 0.018f
+            canvas.drawText(
+                "Указательный палец — курсор   •   открытая ладонь — выбрать",
+                panel.left + panel.width() * 0.06f,
+                panel.bottom - panel.height() * 0.035f,
+                hintPaint
+            )
+        } else {
+            drawActionTile(canvas, panel, 0.06f, 0.46f, 0.94f, 0.82f, "Открыть браузер", "Жестами можно перемещать и масштабировать окно")
         }
-        hintPaint.textSize = panel.width() * 0.020f
+    }
+
+    private fun drawActionTile(
+        canvas: Canvas,
+        panel: RectF,
+        left: Float,
+        top: Float,
+        right: Float,
+        bottom: Float,
+        heading: String,
+        subtitle: String
+    ) {
+        val tile = RectF(
+            panel.left + panel.width() * left,
+            panel.top + panel.height() * top,
+            panel.left + panel.width() * right,
+            panel.top + panel.height() * bottom
+        )
+        fillPaint.color = Color.rgb(37, 43, 68)
+        canvas.drawRoundRect(tile, dp(8f), dp(8f), fillPaint)
+
+        titlePaint.textSize = panel.width() * 0.033f
+        titlePaint.color = Color.WHITE
+        val headingWidth = titlePaint.measureText(heading)
         canvas.drawText(
-            "Указательный палец — курсор   •   щипок — перемещение   •   две руки — масштаб",
-            panel.left + panel.width() * 0.06f,
-            panel.bottom - panel.height() * 0.08f,
+            heading,
+            tile.centerX() - headingWidth / 2f,
+            tile.centerY() - panel.height() * 0.015f,
+            titlePaint
+        )
+        hintPaint.textSize = panel.width() * 0.017f
+        val subtitleWidth = hintPaint.measureText(subtitle)
+        canvas.drawText(
+            subtitle,
+            tile.centerX() - subtitleWidth / 2f,
+            tile.centerY() + panel.height() * 0.075f,
             hintPaint
         )
+    }
+
+    private fun drawAppsPanel(canvas: Canvas, panel: RectF) {
+        titlePaint.textSize = panel.width() * 0.045f
+        titlePaint.color = Color.WHITE
+        canvas.drawText(
+            "ПРИЛОЖЕНИЯ",
+            panel.left + panel.width() * 0.05f,
+            panel.top + panel.height() * 0.16f,
+            titlePaint
+        )
+
+        hintPaint.textSize = panel.width() * 0.018f
+        val pages = ((installedApps.size + 5) / 6).coerceAtLeast(1)
+        canvas.drawText(
+            if (installedApps.isEmpty()) "Список приложений пуст" else "Страница " + (homeAppsPage + 1) + " из " + pages,
+            panel.left + panel.width() * 0.05f,
+            panel.top + panel.height() * 0.23f,
+            hintPaint
+        )
+        drawActionTile(canvas, panel, 0.78f, 0.04f, 0.95f, 0.20f, "Назад", "В меню")
+
+        val firstIndex = homeAppsPage * 6
+        val currentApps = installedApps.drop(firstIndex).take(6)
+        currentApps.forEachIndexed { index, app ->
+            val column = index % 3
+            val row = index / 3
+            val left = 0.035f + column * 0.32f
+            val top = if (row == 0) 0.29f else 0.58f
+            val right = left + 0.29f
+            val bottom = top + 0.25f
+            val tile = RectF(
+                panel.left + panel.width() * left,
+                panel.top + panel.height() * top,
+                panel.left + panel.width() * right,
+                panel.top + panel.height() * bottom
+            )
+            fillPaint.color = Color.rgb(37, 43, 68)
+            canvas.drawRoundRect(tile, dp(7f), dp(7f), fillPaint)
+            titlePaint.textSize = panel.width() * 0.023f
+            titlePaint.color = Color.WHITE
+            val label = trimText(app.label, titlePaint, tile.width() * 0.86f)
+            val textWidth = titlePaint.measureText(label)
+            canvas.drawText(
+                label,
+                tile.centerX() - textWidth / 2f,
+                tile.centerY() + panel.height() * 0.018f,
+                titlePaint
+            )
+        }
+
+        if (installedApps.isEmpty()) {
+            hintPaint.textSize = panel.width() * 0.026f
+            canvas.drawText(
+                "Не удалось получить список программ Android",
+                panel.left + panel.width() * 0.08f,
+                panel.centerY(),
+                hintPaint
+            )
+        }
+
+        val navTop = 0.87f
+        drawActionTile(canvas, panel, 0.04f, navTop, 0.30f, 0.99f, "‹ Назад", "")
+        drawActionTile(canvas, panel, 0.70f, navTop, 0.96f, 0.99f, "Вперёд ›", "")
+    }
+
+    private fun trimText(value: String, paint: Paint, maxWidth: Float): String {
+        if (paint.measureText(value) <= maxWidth) return value
+        var shortened = value
+        while (shortened.isNotEmpty() && paint.measureText(shortened + "…") > maxWidth) {
+            shortened = shortened.dropLast(1)
+        }
+        return shortened + "…"
     }
 
     private fun panelRect(eye: RectF, leftEye: Boolean): RectF {
@@ -371,7 +524,7 @@ class StereoSceneView(
     }
 
     private fun dispatchPanelTap(x: Float, y: Float) {
-        if (sceneKind != SceneKind.SPACE || width <= 0 || height <= 0) return
+        if (width <= 0 || height <= 0) return
 
         val inLeft = x < 0.5f
         val eye = eyeRect(inLeft)
@@ -380,10 +533,69 @@ class StereoSceneView(
         val py = eye.top + eye.height() * y.coerceIn(0f, 1f)
         val panel = panelRect(eye, inLeft)
 
-        if (panel.contains(px, py)) {
+        if (panel.contains(px, py) && panel.width() > 0f && panel.height() > 0f) {
             val nx = ((px - panel.left) / panel.width()).coerceIn(0f, 1f)
             val ny = ((py - panel.top) / panel.height()).coerceIn(0f, 1f)
-            onPanelTap?.invoke(nx, ny)
+            if (sceneKind == SceneKind.SPACE) {
+                onPanelTap?.invoke(nx, ny)
+            } else {
+                dispatchHomePanelTap(nx, ny)
+            }
+        }
+    }
+
+    private fun dispatchHomePanelTap(x: Float, y: Float) {
+        if (homePage == 0) {
+            when {
+                y in 0.38f..0.64f && x in 0.04f..0.48f ->
+                    onHomeAction?.invoke("browser")
+                y in 0.38f..0.64f && x in 0.52f..0.96f -> {
+                    homePage = 1
+                    homeAppsPage = 0
+                    invalidate()
+                }
+                y in 0.68f..0.94f && x in 0.04f..0.48f ->
+                    onHomeAction?.invoke("settings")
+                y in 0.68f..0.94f && x in 0.52f..0.96f ->
+                    onHomeAction?.invoke("exit")
+            }
+            return
+        }
+
+        if (x >= 0.76f && y <= 0.22f) {
+            homePage = 0
+            invalidate()
+            return
+        }
+
+        if (y in 0.27f..0.85f) {
+            val column = when {
+                x in 0.035f..0.325f -> 0
+                x in 0.355f..0.645f -> 1
+                x in 0.675f..0.965f -> 2
+                else -> -1
+            }
+            val row = when {
+                y in 0.29f..0.54f -> 0
+                y in 0.58f..0.83f -> 1
+                else -> -1
+            }
+            if (column >= 0 && row >= 0) {
+                val index = homeAppsPage * 6 + row * 3 + column
+                installedApps.getOrNull(index)?.let {
+                    onHomeAction?.invoke("app:" + it.packageName)
+                }
+            }
+            return
+        }
+
+        if (y >= 0.86f) {
+            val totalPages = ((installedApps.size + 5) / 6).coerceAtLeast(1)
+            when {
+                x < 0.34f -> homeAppsPage = (homeAppsPage - 1).coerceAtLeast(0)
+                x > 0.66f -> homeAppsPage = (homeAppsPage + 1).coerceAtMost(totalPages - 1)
+            }
+            invalidate()
         }
     }
 
@@ -419,10 +631,28 @@ class StereoSceneView(
     }
 
     private fun loadCustomBackground(): Bitmap? {
-        val value = ARSettings.backgroundUri(context) ?: return null
+        val rawUri = ARSettings.backgroundUri(context) ?: return null
         return runCatching {
-            contentResolver.openInputStream(Uri.parse(value)).use { input ->
-                if (input != null) BitmapFactory.decodeStream(input) else null
+            val uri = Uri.parse(rawUri)
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            contentResolver.openInputStream(uri).use { input ->
+                if (input != null) BitmapFactory.decodeStream(input, null, bounds)
+            }
+
+            var sampleSize = 1
+            while (
+                bounds.outWidth / sampleSize > 2048 ||
+                bounds.outHeight / sampleSize > 2048
+            ) {
+                sampleSize *= 2
+            }
+
+            val options = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
+            contentResolver.openInputStream(uri).use { input ->
+                if (input != null) BitmapFactory.decodeStream(input, null, options) else null
             }
         }.getOrNull()
     }
@@ -430,21 +660,21 @@ class StereoSceneView(
     private val contentResolver
         get() = context.contentResolver
 
-    private var lastTouchX = 0f
-    private var lastTouchY = 0f
-    private var previousTouchDistance = 0f
-
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                touchDownX = event.x
+                touchDownY = event.y
                 lastTouchX = event.x
                 lastTouchY = event.y
+                touchMoved = false
                 previousTouchDistance = 0f
                 return true
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
                 if (event.pointerCount >= 2) {
                     previousTouchDistance = touchDistance(event)
+                    touchMoved = true
                 }
                 return true
             }
@@ -452,20 +682,38 @@ class StereoSceneView(
                 if (event.pointerCount >= 2) {
                     val distance = touchDistance(event)
                     if (previousTouchDistance > 0f) {
-                        panelScale = (panelScale * distance / previousTouchDistance).coerceIn(0.58f, 1.65f)
+                        val ratio = (distance / previousTouchDistance).coerceIn(0.90f, 1.10f)
+                        panelScale = (panelScale * ratio).coerceIn(0.58f, 1.65f)
                     }
                     previousTouchDistance = distance
                 } else {
                     panelOffsetX += event.x - lastTouchX
                     panelOffsetY += event.y - lastTouchY
                 }
+                if (hypot(event.x - touchDownX, event.y - touchDownY) > touchSlop) {
+                    touchMoved = true
+                }
                 lastTouchX = event.x
                 lastTouchY = event.y
                 invalidate()
                 return true
             }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+            MotionEvent.ACTION_POINTER_UP -> {
                 previousTouchDistance = 0f
+                lastTouchX = event.x
+                lastTouchY = event.y
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                if (!touchMoved && width > 0 && height > 0) {
+                    dispatchPanelTap(event.x / width.toFloat(), event.y / height.toFloat())
+                }
+                previousTouchDistance = 0f
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                previousTouchDistance = 0f
+                touchMoved = false
                 return true
             }
         }
