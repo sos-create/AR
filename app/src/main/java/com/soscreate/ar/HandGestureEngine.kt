@@ -13,6 +13,7 @@ import java.net.URL
 import java.nio.ByteBuffer
 import kotlin.math.hypot
 import kotlin.math.min
+import kotlin.math.min
 
 data class HandPoint(
     val x: Float,
@@ -42,10 +43,6 @@ class HandGestureEngine(
         private const val MODEL_URL =
             "https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task"
         private const val MIN_MODEL_BYTES = 1_000_000L
-        private const val CAMERA_CROP_SCALE = 0.82f
-        private const val MIN_GESTURE_CONFIDENCE = 0.58f
-        private const val MIN_PINCH_ENTER = 0.060f
-        private const val MIN_PINCH_EXIT = 0.085f
     }
 
     private val appContext = context.applicationContext
@@ -57,9 +54,7 @@ class HandGestureEngine(
     private var closed = false
 
     private var pinchActive = false
-    private var candidateGesture = ""
-    private var candidateFrames = 0
-    private var stableGesture = ""
+    private val gestureStabilizer = GestureStabilizer(framesRequired = 2)
 
     init {
         Thread({ initialize() }, "AR-Gesture-Model").apply {
@@ -171,9 +166,7 @@ class HandGestureEngine(
 
             if (hands.isEmpty()) {
                 pinchActive = false
-                candidateGesture = ""
-                candidateFrames = 0
-                stableGesture = ""
+                gestureStabilizer.reset()
                 onInput(
                     HandInput(
                         x = 0.5f,
@@ -200,11 +193,7 @@ class HandGestureEngine(
                 val dx = (indexTip.x() - thumbTip.x()) * bitmap.width
                 val dy = (indexTip.y() - thumbTip.y()) * bitmap.height
                 val distance = hypot(dx, dy) / min(bitmap.width, bitmap.height).toFloat()
-                pinchActive = if (pinchActive) {
-                    distance < MIN_PINCH_EXIT
-                } else {
-                    distance < MIN_PINCH_ENTER
-                }
+                pinchActive = HandGestureLogic.isPinching(distance, pinchActive)
             } else {
                 pinchActive = false
             }
@@ -216,7 +205,7 @@ class HandGestureEngine(
                 .takeIf {
                     it.isNotBlank() &&
                         it != "None" &&
-                        categoryScore >= MIN_GESTURE_CONFIDENCE
+                        categoryScore >= HandGestureLogic.MIN_GESTURE_CONFIDENCE
                 }
                 .orEmpty()
             val gesture = stabilizeGesture(rawGesture)
@@ -227,7 +216,7 @@ class HandGestureEngine(
                 if (wristA != null && wristB != null) {
                     val dx = (wristA.x() - wristB.x()) * bitmap.width
                     val dy = (wristA.y() - wristB.y()) * bitmap.height
-                    (hypot(dx, dy) / min(bitmap.width, bitmap.height))
+                    (hypot(dx, dy) / min(bitmap.width, bitmap.height).toDouble())
                         .coerceIn(0.05, 2.0)
                         .toFloat()
                 } else {
@@ -269,30 +258,16 @@ class HandGestureEngine(
      * Remap landmarks into that same crop, otherwise the cursor and click point drift away
      * from the visible hand.
      */
-    private fun mapToVisibleCrop(bitmap: Bitmap, x: Float, y: Float): Pair<Float, Float> {
-        val side = min(bitmap.width, bitmap.height) * CAMERA_CROP_SCALE
-        val maxX = bitmap.width - side
-        val maxY = bitmap.height - side
-        val left = maxX / 2f
-        val top = maxY * ARSettings.cropY(appContext)
-        val mappedX = ((x * bitmap.width - left) / side).coerceIn(0f, 1f)
-        val mappedY = ((y * bitmap.height - top) / side).coerceIn(0f, 1f)
-        return mappedX to mappedY
-    }
+    private fun mapToVisibleCrop(bitmap: Bitmap, x: Float, y: Float): Pair<Float, Float> =
+        HandGestureLogic.mapToVisibleCrop(
+            bitmap.width,
+            bitmap.height,
+            x,
+            y,
+            ARSettings.cropY(appContext)
+        )
 
-    private fun stabilizeGesture(raw: String): String {
-        if (raw == candidateGesture) {
-            candidateFrames++
-        } else {
-            candidateGesture = raw
-            candidateFrames = 1
-        }
-
-        if (candidateFrames >= 2) {
-            stableGesture = candidateGesture
-        }
-        return stableGesture
-    }
+    private fun stabilizeGesture(raw: String): String = gestureStabilizer.update(raw)
 
     fun close() {
         closed = true
