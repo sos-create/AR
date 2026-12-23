@@ -19,32 +19,35 @@ object QuickMenuGesture {
     fun matchesRightHandPose(
         mediaPipeLabel: String,
         points: List<HandPoint>,
-        unmirroredBackCamera: Boolean = true
+        unmirroredBackCamera: Boolean = true,
+        worldPoints: List<HandPoint> = points
     ): Boolean {
-        if (!isAnatomicalRightHand(mediaPipeLabel, unmirroredBackCamera) || points.size < 21) {
-            return false
-        }
+        if (!isAnatomicalRightHand(mediaPipeLabel, unmirroredBackCamera) ||
+            points.size < 21 || worldPoints.size < 21
+        ) return false
 
-        val wrist = points[0]
-        val palmWidth = distance(points[5], points[17]).coerceAtLeast(0.025f)
+        // Reuse the same 3D finger classifier as the normal gesture controller.
+        if (HandPoseClassifier.classify(worldPoints, points) != "Pointing_Up") return false
 
-        val indexExtended = angle(points[5], points[6], points[8]) >= 150f &&
-            points[8].y < points[6].y - 0.025f &&
-            points[8].y < wrist.y - 0.12f &&
-            abs(points[8].x - points[6].x) <= abs(points[8].y - points[6].y) * 0.65f
-
-        val middleCurled = isCurled(points, 9, 10, 12, palmWidth)
-        val ringCurled = isCurled(points, 13, 14, 16, palmWidth)
-        val littleCurled = isCurled(points, 17, 18, 20, palmWidth)
-
-        val thumbDx = points[4].x - points[2].x
-        val thumbDy = points[4].y - points[2].y
-        val thumbHorizontal = abs(thumbDx) >= palmWidth * 0.52f &&
-            abs(thumbDy) <= abs(thumbDx) * 0.52f
-
-        return indexExtended && middleCurled && ringCurled &&
-            littleCurled && thumbHorizontal
+        // In the quick-menu pose, the thumb is extended roughly along the palm-width
+        // axis. The dot-product test is rotation invariant, unlike image-space dx/dy.
+        val palmX = worldPoints[17].x - worldPoints[5].x
+        val palmY = worldPoints[17].y - worldPoints[5].y
+        val palmZ = worldPoints[17].z - worldPoints[5].z
+        val thumbX = worldPoints[4].x - worldPoints[2].x
+        val thumbY = worldPoints[4].y - worldPoints[2].y
+        val thumbZ = worldPoints[4].z - worldPoints[2].z
+        val palmLength = length(palmX, palmY, palmZ).coerceAtLeast(0.0001f)
+        val thumbLength = length(thumbX, thumbY, thumbZ)
+        val parallel = kotlin.math.abs(
+            (palmX * thumbX + palmY * thumbY + palmZ * thumbZ) /
+                (palmLength * thumbLength.coerceAtLeast(0.0001f))
+        )
+        return thumbLength / palmLength >= 0.45f && parallel >= 0.62f
     }
+
+    private fun length(x: Float, y: Float, z: Float): Float =
+        sqrt(x * x + y * y + z * z)
 
     private fun isCurled(
         points: List<HandPoint>,

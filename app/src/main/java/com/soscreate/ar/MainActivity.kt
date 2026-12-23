@@ -21,6 +21,7 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Spinner
 import android.widget.TextView
+import android.view.inputmethod.InputMethodManager
 import androidx.activity.ComponentActivity
 import androidx.core.view.WindowCompat
 
@@ -84,6 +85,14 @@ class MainActivity : ComponentActivity() {
         }
         addButton("Запустить установленное приложение в системном окне") {
             showInstalledApps()
+        }
+
+        addButton("Включить VR-клавиатуру в настройках Android") {
+            runCatching { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
+        }
+        addButton("Выбрать VR-клавиатуру для всех приложений") {
+            val inputManager = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+            inputManager.showInputMethodPicker()
         }
         addButton("Сделать AR Headset главным лаунчером") {
             requestHomeRole()
@@ -182,6 +191,10 @@ class MainActivity : ComponentActivity() {
             " %"
         ) { ARSettings.setCropY(this, it / 100f) }
 
+        addCard(
+            "VR-клавиатура",
+            "После включения AR Headset Keyboard в настройках Android выбери её через системный переключатель клавиатур. Она работает как обычная системная клавиатура: вводит текст в поля браузера и других приложений. Раскладка продублирована для левой и правой линзы, поддерживает русский и английский языки."
+        )
         addCard(
             "Управление",
             "Курсор — кончик указательного пальца. Клик — быстро коснуться большим и указательным пальцами два раза; удержание — второе касание оставить зажатым. В центре окна удержание двигает его, у края — изменяет размер. Потеря руки из кадра отменяет удержание. Быстрое меню приложений: правая рука, мизинец, безымянный и средний согнуты, указательный вверх, большой горизонтально; удерживать 3 секунды. В меню выбирается приложение двойным касанием. Кулак прокручивает страницу, большой палец вверх центрирует взгляд, V-жест выходит из VR."
@@ -329,8 +342,19 @@ class MainActivity : ComponentActivity() {
                             metrics.widthPixels - marginX,
                             metrics.heightPixels - marginY
                         )
-                        val options = ActivityOptions.makeBasic().setLaunchBounds(bounds)
-                        startActivity(launch, options.toBundle())
+                        val supportsFreeform = packageManager.hasSystemFeature(
+                            PackageManager.FEATURE_FREEFORM_WINDOW_MANAGEMENT
+                        )
+                        if (supportsFreeform) {
+                            val options = ActivityOptions.makeBasic().setLaunchBounds(bounds)
+                            startActivity(launch, options.toBundle())
+                        } else {
+                            AlertDialog.Builder(this)
+                                .setMessage("Эта прошивка не объявляет поддержку свободных окон Android. Приложение откроется обычным отдельным экраном.")
+                                .setPositiveButton("Открыть") { _, _ -> startActivity(launch) }
+                                .setNegativeButton("Отмена", null)
+                                .show()
+                        }
                     }.onFailure { runCatching { startActivity(launch) } }
                 }
             }

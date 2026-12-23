@@ -58,7 +58,8 @@ class HandGestureEngine(
     private var closed = false
 
     private var pinchActive = false
-    private val gestureStabilizer = GestureStabilizer(framesRequired = 2)
+    private var activeHandSide = ""
+    private val gestureStabilizer = GestureStabilizer(windowFrames = 5, votesRequired = 3)
     private val pinchButtonController = PinchButtonController()
     private val quickMenuHoldDetector = QuickMenuHoldDetector(3_000L, 180L)
 
@@ -195,6 +196,7 @@ class HandGestureEngine(
                         hands = rawHands,
                         categories = rawCategories,
                         handedness = handedness,
+                        worldHands = worldHands,
                         originalIndices = rawHands.indices.toList(),
                         allowActions = false
                     )
@@ -241,6 +243,7 @@ class HandGestureEngine(
                         hands = rawHands,
                         categories = rawCategories,
                         handedness = handedness,
+                        worldHands = worldHands,
                         originalIndices = rawHands.indices.toList(),
                         allowActions = false
                     )
@@ -255,6 +258,7 @@ class HandGestureEngine(
                 hands = ownerIndices.map { rawHands[it] },
                 categories = rawCategories,
                 handedness = handedness,
+                worldHands = worldHands,
                 originalIndices = ownerIndices,
                 allowActions = true
             )
@@ -326,6 +330,7 @@ class HandGestureEngine(
         hands: List<List<com.google.mediapipe.tasks.components.containers.NormalizedLandmark>>,
         categories: List<List<com.google.mediapipe.tasks.components.containers.Category>>,
         handedness: List<List<com.google.mediapipe.tasks.components.containers.Category>>,
+        worldHands: List<List<com.google.mediapipe.tasks.components.containers.Landmark>>,
         originalIndices: List<Int>,
         allowActions: Boolean
     ) {
@@ -334,7 +339,7 @@ class HandGestureEngine(
             return
         }
 
-        val activeHandIndex = hands.indices.maxByOrNull { localIndex ->
+        val bestHandIndex = hands.indices.maxByOrNull { localIndex ->
             val candidate = categories.getOrNull(originalIndices[localIndex])?.firstOrNull()
             val score = candidate?.score() ?: 0f
             val name = candidate?.categoryName().orEmpty()
@@ -343,31 +348,36 @@ class HandGestureEngine(
             ) score + 1f else score
         } ?: 0
 
-        val pinchCandidate = hands.mapIndexedNotNull { index, hand ->
-            val indexLandmark = hand.getOrNull(8)
-            val thumbLandmark = hand.getOrNull(4)
-            if (indexLandmark == null || thumbLandmark == null) null else {
-                val dx = (indexLandmark.x() - thumbLandmark.x()) * bitmap.width
-                val dy = (indexLandmark.y() - thumbLandmark.y()) * bitmap.height
-                val distance = hypot(dx, dy) / min(bitmap.width, bitmap.height).toFloat()
-                index to distance
-            }
-        }.minByOrNull { it.second }
+        // Keep one anatomical hand as the pointer while it remains visible.
+        val activeHandIndex = if (activeHandSide.isNotBlank()) {
+            hands.indices.firstOrNull { localIndex ->
+                handedness.getOrNull(originalIndices[localIndex])
+                    ?.firstOrNull()?.categoryName().orEmpty() == activeHandSide
+            } ?: bestHandIndex
+        } else bestHandIndex
+        activeHandSide = handedness.getOrNull(originalIndices[activeHandIndex])
+            ?.firstOrNull()?.categoryName().orEmpty()
+
+        val pointerHandIndex = activeHandIndex
+        val pointerHand = hands[pointerHandIndex]
+        val pointerWorldHand = worldHands.getOrNull(originalIndices[pointerHandIndex])
+            ?.map { point -> HandPoint(point.x(), point.y(), point.z()) }
+            .orEmpty()
+        val imageHandPoints = pointerHand.map { point ->
+            HandPoint(point.x(), point.y(), point.z())
+        }
+        val pinchDistanceRatio = HandGestureLogic.pinchRatio(
+            pointerWorldHand.ifEmpty { imageHandPoints }
+        )
 
         pinchActive = if (allowActions) {
-            pinchCandidate?.let {
-                HandGestureLogic.isPinching(it.second, pinchActive)
+            pinchDistanceRatio?.let {
+                HandGestureLogic.isPinching(it, pinchActive)
             } ?: false
         } else {
             false
         }
 
-        val pointerHandIndex = if (pinchActive) {
-            pinchCandidate?.first ?: activeHandIndex
-        } else {
-            activeHandIndex
-        }
-        val pointerHand = hands[pointerHandIndex]
         val indexTip = pointerHand.getOrNull(8)
         val thumbTip = pointerHand.getOrNull(4)
 
@@ -393,13 +403,12 @@ class HandGestureEngine(
             it.isNotBlank() && it != "None" &&
                 categoryScore >= HandGestureLogic.MIN_GESTURE_CONFIDENCE
         }.orEmpty()
-        // MediaPipe's gesture head can return "None" or a low-confidence label
-        // during partial occlusion. Landmark geometry provides a deterministic
-        // fallback for the UI's core poses (open palm, fist, pointing, V, thumb-up).
+
         val landmarkGesture = HandPoseClassifier.classify(
-            pointerHand.map { point -> HandPoint(point.x(), point.y()) }
+            pointerWorldHand.ifEmpty { imageHandPoints },
+            imageHandPoints
         ).orEmpty()
-        val rawGesture = mediaPipeGesture.ifBlank { landmarkGesture }
+        val rawGesture = landmarkGesture.ifBlank { mediaPipeGesture }
         val gesture = if (allowActions) gestureStabilizer.update(rawGesture) else ""
 
         val twoHandSpread = if (hands.size >= 2 && allowActions) {
@@ -418,12 +427,16 @@ class HandGestureEngine(
             val mediaPipeSide = handedness.getOrNull(categoryIndex)
                 ?.firstOrNull()?.categoryName().orEmpty()
             val points = hands[localIndex].map { point ->
-                HandPoint(point.x(), point.y())
+                HandPoint(point.x(), point.y(), point.z())
             }
+            val worldPoints = worldHands.getOrNull(categoryIndex)?.map { point ->
+                HandPoint(point.x(), point.y(), point.z())
+            }.orEmpty()
             QuickMenuGesture.matchesRightHandPose(
                 mediaPipeLabel = mediaPipeSide,
                 points = points,
-                unmirroredBackCamera = true
+                unmirroredBackCamera = true,
+                worldPoints = worldPoints.ifEmpty { points }
             )
         }
         val nowMs = SystemClock.elapsedRealtime()
@@ -459,7 +472,7 @@ class HandGestureEngine(
                 nowMs = SystemClock.elapsedRealtime()
             )
         } else {
-            PinchButtonController.Signal.NONE
+            pinchButtonController.reset()
         }
 
         onInput(
@@ -471,8 +484,8 @@ class HandGestureEngine(
                 twoHandSpread = twoHandSpread,
                 handCount = hands.size.coerceAtMost(2),
                 confidence = when {
+                    landmarkGesture.isNotBlank() -> 0.86f
                     mediaPipeGesture.isNotBlank() -> categoryScore.coerceIn(0f, 1f)
-                    landmarkGesture.isNotBlank() -> 0.66f
                     else -> 0f
                 },
                 landmarks = debugLandmarks,
@@ -486,6 +499,7 @@ class HandGestureEngine(
 
     private fun publishNoHands() {
         pinchActive = false
+        activeHandSide = ""
         gestureStabilizer.reset()
         quickMenuHoldDetector.update(false, SystemClock.elapsedRealtime())
         val buttonSignal = pinchButtonController.update(

@@ -50,6 +50,15 @@ class QuickMenuGestureTest {
     }
 
     @Test
+    fun sameQuickMenuPoseStillTriggersAfterWristRotation() {
+        val original = rightHandPose()
+        val rotated = original.map { point ->
+            HandPoint(0.5f - (point.y - 0.5f), 0.5f + (point.x - 0.5f), point.z)
+        }
+        assertTrue(QuickMenuGesture.matchesRightHandPose("Left", rotated))
+    }
+
+    @Test
     fun openMiddleFingerDoesNotTrigger() {
         val pose = rightHandPose().toMutableList()
         pose[9] = HandPoint(0.57f, 0.60f)

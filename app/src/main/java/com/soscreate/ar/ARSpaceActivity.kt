@@ -171,7 +171,7 @@ class ARSpaceActivity : ComponentActivity() {
             val bitmap = panelBitmap ?: Bitmap.createBitmap(
                 PANEL_WIDTH,
                 PANEL_HEIGHT,
-                Bitmap.Config.ARGB_8888
+                Bitmap.Config.RGB_565
             ).also { panelBitmap = it }
 
             val canvas = Canvas(bitmap)
@@ -225,8 +225,16 @@ class ARSpaceActivity : ComponentActivity() {
                 metrics.widthPixels - marginX,
                 metrics.heightPixels - marginY
             )
-            val options = ActivityOptions.makeBasic().setLaunchBounds(bounds)
-            startActivity(launchIntent, options.toBundle())
+            val supportsFreeform = packageManager.hasSystemFeature(
+                PackageManager.FEATURE_FREEFORM_WINDOW_MANAGEMENT
+            )
+            if (!supportsFreeform) {
+                scene.setCameraStatus("На прошивке нет freeform · приложение откроется отдельно")
+                startActivity(launchIntent)
+            } else {
+                val options = ActivityOptions.makeBasic().setLaunchBounds(bounds)
+                startActivity(launchIntent, options.toBundle())
+            }
         }.onFailure {
             runCatching { startActivity(launchIntent) }
                 .onFailure { scene.setCameraStatus("Не удалось открыть приложение") }
@@ -261,7 +269,17 @@ class ARSpaceActivity : ComponentActivity() {
                 this,
                 this,
                 { bitmap -> scene.setCameraFrame(bitmap) },
-                { input -> scene.post { scene.onHandInput(input) } },
+                { input ->
+                    val keyboardConsumed = VrKeyboardService.routeHandInput(input)
+                    scene.post {
+                        scene.onHandInput(
+                            if (keyboardConsumed) input.copy(
+                                buttonSignal = "NONE",
+                                buttonHeld = false
+                            ) else input
+                        )
+                    }
+                },
                 { status -> scene.setCameraStatus(status) },
                 { status -> scene.setGestureStatus(status) }
             )

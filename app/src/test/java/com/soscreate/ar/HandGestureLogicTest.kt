@@ -55,21 +55,44 @@ class HandGestureLogicTest {
     }
 
     @Test
-    fun pinchUsesSeparateEnterAndExitThresholds() {
-        assertFalse(HandGestureLogic.isPinching(0.07f, false))
-        assertTrue(HandGestureLogic.isPinching(0.055f, false))
-        assertTrue(HandGestureLogic.isPinching(0.08f, true))
-        assertFalse(HandGestureLogic.isPinching(0.09f, true))
+    fun pinchUsesPalmRelativeEnterAndExitThresholds() {
+        assertFalse(HandGestureLogic.isPinching(0.34f, false))
+        assertTrue(HandGestureLogic.isPinching(0.25f, false))
+        assertTrue(HandGestureLogic.isPinching(0.40f, true))
+        assertFalse(HandGestureLogic.isPinching(0.50f, true))
     }
 
     @Test
-    fun stabilizerRequiresTwoMatchingFramesAndClearsAfterTwoEmptyFrames() {
-        val stabilizer = GestureStabilizer(framesRequired = 2)
+    fun stabilizerUsesMajorityVoteAndThreeEmptyFramesToRelease() {
+        val stabilizer = GestureStabilizer(windowFrames = 5, votesRequired = 3)
 
+        assertEquals("", stabilizer.update("Open_Palm"))
         assertEquals("", stabilizer.update("Open_Palm"))
         assertEquals("Open_Palm", stabilizer.update("Open_Palm"))
         assertEquals("Open_Palm", stabilizer.update(""))
+        assertEquals("Open_Palm", stabilizer.update(""))
         assertEquals("", stabilizer.update(""))
+    }
+
+    @Test
+    fun oneFrameGestureNoiseDoesNotChangeTheStablePose() {
+        val stabilizer = GestureStabilizer(windowFrames = 5, votesRequired = 3)
+        stabilizer.update("Open_Palm")
+        stabilizer.update("Open_Palm")
+        assertEquals("Open_Palm", stabilizer.update("Open_Palm"))
+        assertEquals("Open_Palm", stabilizer.update("Victory"))
+        assertEquals("Open_Palm", stabilizer.update("Victory"))
+        assertEquals("Victory", stabilizer.update("Victory"))
+    }
+
+    @Test
+    fun pinchRatioIsNormalizedByPalmWidth() {
+        val points = MutableList(21) { HandPoint(0f, 0f, 0f) }
+        points[5] = HandPoint(0f, 0f, 0f)
+        points[17] = HandPoint(1f, 0f, 0f)
+        points[4] = HandPoint(0.35f, 0f, 0f)
+        points[8] = HandPoint(0.65f, 0f, 0f)
+        assertEquals(0.30f, HandGestureLogic.pinchRatio(points)!!, 0.0001f)
     }
 
     @Test

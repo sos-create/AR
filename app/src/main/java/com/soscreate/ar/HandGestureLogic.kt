@@ -1,17 +1,15 @@
 package com.soscreate.ar
 
 import kotlin.math.min
+import kotlin.math.sqrt
+import java.util.ArrayDeque
 
-/**
- * Deterministic gesture helpers kept separate from MediaPipe so their behavior can be
- * covered by fast local JVM tests.
- */
+/** Pure gesture/cursor math; kept JVM-testable and independent of Android/MediaPipe. */
 object HandGestureLogic {
-
     const val CAMERA_CROP_SCALE = 0.82f
-    const val MIN_PINCH_ENTER = 0.060f
-    const val MIN_PINCH_EXIT = 0.085f
-    const val MIN_GESTURE_CONFIDENCE = 0.58f
+    const val PINCH_ENTER_RATIO = 0.30f
+    const val PINCH_EXIT_RATIO = 0.46f
+    const val MIN_GESTURE_CONFIDENCE = 0.62f
 
     fun mapToVisibleCrop(
         frameWidth: Int,
@@ -45,13 +43,21 @@ object HandGestureLogic {
         return mappedX to mappedY
     }
 
-    fun isPinching(distanceInShortSide: Float, wasPinching: Boolean): Boolean {
-        return distanceInShortSide < if (wasPinching) MIN_PINCH_EXIT else MIN_PINCH_ENTER
+    /** Index-to-thumb distance as a fraction of 3D palm width. */
+    fun pinchRatio(points: List<HandPoint>): Float? {
+        if (points.size < 21) return null
+        val palmWidth = distance3d(points[5], points[17])
+        if (!palmWidth.isFinite() || palmWidth < 0.0001f) return null
+        return distance3d(points[4], points[8]) / palmWidth
+    }
+
+    fun isPinching(distanceInPalmWidths: Float, wasPinching: Boolean): Boolean {
+        return distanceInPalmWidths < if (wasPinching) PINCH_EXIT_RATIO else PINCH_ENTER_RATIO
     }
 
     fun describeGesture(name: String): String = when (name) {
-        "Pointing_Up" -> "Указательный вверх · поза распознана"
-        "Open_Palm" -> "Открытая ладонь · нажать"
+        "Pointing_Up" -> "Указательный палец · курсор"
+        "Open_Palm" -> "Открытая ладонь · жест распознан"
         "Closed_Fist" -> "Кулак · прокрутка"
         "Thumb_Up" -> "Большой палец вверх · центрировать взгляд"
         "Victory" -> "V-жест · выход"
@@ -59,36 +65,54 @@ object HandGestureLogic {
         "ILoveYou" -> "Жест I Love You · без действия"
         else -> "Поза не определена"
     }
+
+    private fun distance3d(a: HandPoint, b: HandPoint): Float {
+        val dx = a.x - b.x
+        val dy = a.y - b.y
+        val dz = a.z - b.z
+        return sqrt(dx * dx + dy * dy + dz * dz)
+    }
 }
 
+/**
+ * Majority-vote temporal filter. It ignores one-frame label jumps and requires
+ * several empty frames before releasing a held pose.
+ */
 class GestureStabilizer(
-    private val framesRequired: Int = 2
+    private val windowFrames: Int = 5,
+    private val votesRequired: Int = 3,
+    private val emptyFramesRequired: Int = 3
 ) {
-    private var candidate = ""
-    private var candidateFrames = 0
+    private val history = ArrayDeque<String>()
     private var stable = ""
 
     init {
-        require(framesRequired >= 1)
+        require(windowFrames >= 3)
+        require(votesRequired in 2..windowFrames)
+        require(emptyFramesRequired in 2..windowFrames)
     }
 
     fun update(raw: String): String {
-        if (raw == candidate) {
-            candidateFrames++
-        } else {
-            candidate = raw
-            candidateFrames = 1
-        }
+        history.addLast(raw)
+        while (history.size > windowFrames) history.removeFirst()
 
-        if (candidateFrames >= framesRequired) {
-            stable = candidate
+        val emptyVotes = history.count { it.isBlank() }
+        val best = history.asSequence()
+            .filter { it.isNotBlank() }
+            .groupingBy { it }
+            .eachCount()
+            .maxByOrNull { it.value }
+
+        if (best != null && best.value >= votesRequired) {
+            stable = best.key
+        } else if (emptyVotes >= emptyFramesRequired) {
+            stable = ""
         }
         return stable
     }
 
     fun reset(): String {
-        candidate = ""
-        candidateFrames = 0
+        history.clear()
         stable = ""
         return stable
     }
