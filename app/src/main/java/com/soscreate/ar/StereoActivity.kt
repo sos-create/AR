@@ -1,6 +1,7 @@
 package com.soscreate.ar
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.view.KeyEvent
@@ -27,10 +28,51 @@ class StereoActivity : ComponentActivity() {
         scene = StereoSceneView(this, SceneKind.HOME)
         scene.onExit = { finish() }
         scene.onRecenter = { headTracker.recenter() }
+        scene.onHomeAction = { action -> handleHomeAction(action) }
+        scene.setInstalledApps(loadInstalledApps())
         setContentView(scene)
 
         headTracker = HeadPoseTracker(this) { yaw, pitch, roll ->
             scene.setHeadPose(yaw, pitch, roll)
+        }
+    }
+
+    private fun loadInstalledApps(): List<VrAppItem> {
+        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        return packageManager.queryIntentActivities(launcherIntent, 0)
+            .asSequence()
+            .filter { it.activityInfo.packageName != packageName }
+            .distinctBy { it.activityInfo.packageName }
+            .map {
+                VrAppItem(
+                    it.loadLabel(packageManager).toString(),
+                    it.activityInfo.packageName
+                )
+            }
+            .sortedBy { it.label.lowercase() }
+            .toList()
+    }
+
+    private fun handleHomeAction(action: String) {
+        when {
+            action == "browser" -> {
+                startActivity(
+                    Intent(this, ARSpaceActivity::class.java)
+                        .putExtra(ARSpaceActivity.EXTRA_URL, "https://www.google.com")
+                )
+            }
+            action == "settings" || action == "exit" -> finish()
+            action.startsWith("app:") -> {
+                val packageName = action.removePrefix("app:")
+                val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
+                if (launchIntent != null) {
+                    runCatching { startActivity(launchIntent) }
+                        .onFailure { scene.setCameraStatus("Не удалось открыть приложение") }
+                } else {
+                    scene.setCameraStatus("Приложение больше недоступно")
+                    scene.setInstalledApps(loadInstalledApps())
+                }
+            }
         }
     }
 
@@ -102,7 +144,7 @@ class StereoActivity : ComponentActivity() {
             headTracker.recenter()
             return true
         }
-        if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_BACK) {
             finish()
             return true
         }
