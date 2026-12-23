@@ -1,9 +1,12 @@
 package com.soscreate.ar
 
 import android.Manifest
+import android.app.role.RoleManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.KeyEvent
 import android.view.View
 import androidx.activity.ComponentActivity
@@ -26,7 +29,7 @@ class StereoActivity : ComponentActivity() {
         hideSystemUi()
 
         scene = StereoSceneView(this, SceneKind.HOME)
-        scene.onExit = { finish() }
+        scene.onExit = { exitToAndroidHome() }
         scene.onRecenter = { headTracker.recenter() }
         scene.onHomeAction = { action -> handleHomeAction(action) }
         scene.setInstalledApps(loadInstalledApps())
@@ -61,7 +64,8 @@ class StereoActivity : ComponentActivity() {
                         .putExtra(ARSpaceActivity.EXTRA_URL, "https://www.google.com")
                 )
             }
-            action == "settings" || action == "exit" -> finish()
+            action == "settings" -> finish()
+            action == "exit" -> exitToAndroidHome()
             action.startsWith("app:") -> {
                 val packageName = action.removePrefix("app:")
                 val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
@@ -74,6 +78,24 @@ class StereoActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    private fun exitToAndroidHome() {
+        val roleManager = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            getSystemService(RoleManager::class.java)
+        } else {
+            null
+        }
+        val isDefaultHome = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            roleManager?.isRoleHeld(RoleManager.ROLE_HOME) == true
+
+        if (isDefaultHome) {
+            runCatching { startActivity(Intent(Settings.ACTION_HOME_SETTINGS)) }
+        } else {
+            val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+            runCatching { startActivity(homeIntent) }
+        }
+        finish()
     }
 
     override fun onResume() {
@@ -145,7 +167,7 @@ class StereoActivity : ComponentActivity() {
             return true
         }
         if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_BACK) {
-            finish()
+            exitToAndroidHome()
             return true
         }
         return super.onKeyDown(keyCode, event)
