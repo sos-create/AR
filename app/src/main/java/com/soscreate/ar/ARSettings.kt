@@ -14,6 +14,9 @@ object ARSettings {
     private const val KEY_EYE_SHIFT = "eye_shift"
     private const val KEY_CROP_Y = "crop_y"
     private const val KEY_BACKGROUND_URI = "background_uri"
+    private const val KEY_OWNER_LEFT = "owner_hand_left"
+    private const val KEY_OWNER_RIGHT = "owner_hand_right"
+    private const val KEY_OWNER_CALIBRATION = "owner_hand_calibration_requested"
 
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -62,4 +65,48 @@ object ARSettings {
     fun setBackgroundUri(context: Context, uri: String?) {
         prefs(context).edit().putString(KEY_BACKGROUND_URI, uri).apply()
     }
+    fun requestOwnerHandCalibration(context: Context) {
+        prefs(context).edit()
+            .remove(KEY_OWNER_LEFT)
+            .remove(KEY_OWNER_RIGHT)
+            .putBoolean(KEY_OWNER_CALIBRATION, true)
+            .apply()
+    }
+
+    fun isOwnerHandCalibrationRequested(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_OWNER_CALIBRATION, false)
+
+    fun saveOwnerHandProfile(context: Context, handedness: String, values: FloatArray) {
+        val key = when (handedness) {
+            "Left" -> KEY_OWNER_LEFT
+            "Right" -> KEY_OWNER_RIGHT
+            else -> return
+        }
+        prefs(context).edit()
+            .putString(key, values.joinToString(",") { it.toString() })
+            .apply()
+    }
+
+    fun ownerHandProfile(context: Context, handedness: String): FloatArray? {
+        val key = when (handedness) {
+            "Left" -> KEY_OWNER_LEFT
+            "Right" -> KEY_OWNER_RIGHT
+            else -> return null
+        }
+        val raw = prefs(context).getString(key, null) ?: return null
+        val values = raw.split(",").mapNotNull { it.toFloatOrNull() }
+        return values.takeIf { it.size == 19 }?.toFloatArray()
+    }
+
+    fun hasOwnerHandProfiles(context: Context): Boolean =
+        ownerHandProfile(context, "Left") != null ||
+            ownerHandProfile(context, "Right") != null
+
+    fun finishOwnerHandCalibration(context: Context) {
+        prefs(context).edit().putBoolean(KEY_OWNER_CALIBRATION, false).apply()
+    }
+
+    fun ownerHandCalibrationInProgress(context: Context): Boolean =
+        isOwnerHandCalibrationRequested(context)
+
 }
