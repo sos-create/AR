@@ -250,8 +250,7 @@ class StereoSceneView(
         canvas.drawColor(Color.BLACK)
         if (width <= 0 || height <= 0) return
 
-        val eyeSize = min(height * 0.92f, width * 0.47f) *
-            ARSettings.lensScale(context)
+        val eyeSize = currentEyeSize()
         val leftCenter = eyeCenterX(true)
         val rightCenter = eyeCenterX(false)
         val leftEye = RectF(
@@ -768,8 +767,14 @@ class StereoSceneView(
         return if (left) width / 2f - separation / 2f else width / 2f + separation / 2f
     }
 
+    private fun currentEyeSize(): Float {
+        val preferred = min(height * 0.92f, width * 0.47f) * ARSettings.lensScale(context)
+        val maximumWithoutOverlap = width * ARSettings.lensSpacing(context) * 0.92f
+        return preferred.coerceAtMost(maximumWithoutOverlap.coerceAtLeast(1f))
+    }
+
     private fun eyeRect(left: Boolean): RectF {
-        val eyeSize = min(height * 0.92f, width * 0.47f) * ARSettings.lensScale(context)
+        val eyeSize = currentEyeSize()
         val centerX = eyeCenterX(left)
         return RectF(
             centerX - eyeSize / 2f,
