@@ -219,7 +219,8 @@ class StereoSceneView(
                         frame,
                         eye,
                         ARSettings.cropY(context),
-                        if (leftEye) -1f else 1f
+                        if (leftEye) -1f else 1f,
+                        0.82f
                     )
                 } else {
                     drawGradient(canvas, eye, Color.rgb(10, 13, 25), Color.rgb(24, 28, 48))

@@ -29,6 +29,7 @@ class CameraFeed(
     private val onHandInput: (HandInput) -> Unit,
     private val onStatus: (String) -> Unit
 ) {
+    private val displayContext = context
     private val appContext = context.applicationContext
     private val analyzerExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val gestureEngine = HandGestureEngine(appContext, onHandInput, onStatus)
@@ -43,9 +44,9 @@ class CameraFeed(
     @Suppress("DEPRECATION")
     private fun displayRotation(): Int {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            appContext.display?.rotation ?: Surface.ROTATION_0
+            displayContext.display?.rotation ?: Surface.ROTATION_0
         } else {
-            (appContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager)
+            (displayContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager)
                 .defaultDisplay.rotation
         }
     }
