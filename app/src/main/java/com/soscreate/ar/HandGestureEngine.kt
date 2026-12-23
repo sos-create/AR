@@ -62,7 +62,12 @@ class HandGestureEngine(
                 .setNumHands(2)
                 .build()
 
-            recognizer = GestureRecognizer.createFromOptions(appContext, options)
+            val created = GestureRecognizer.createFromOptions(appContext, options)
+            if (closed) {
+                created.close()
+                return
+            }
+            recognizer = created
             onStatus("Распознавание рук готово")
         } catch (error: Exception) {
             onStatus("Жесты недоступны: " + (error.message ?: "ошибка модели"))
@@ -149,6 +154,9 @@ class HandGestureEngine(
 
             if (firstHand != null) {
                 onInput(HandInput(x.coerceIn(0f, 1f), y.coerceIn(0f, 1f), gesture, pinch, spread))
+            } else {
+                // Explicitly clear the previous gesture when the hand leaves the camera frame.
+                onInput(HandInput(0.5f, 0.5f, "", false, null))
             }
         } catch (_: Exception) {
             // A dropped camera frame must not stop the camera analyzer.
