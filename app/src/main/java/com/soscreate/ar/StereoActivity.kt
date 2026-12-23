@@ -2,9 +2,11 @@ package com.soscreate.ar
 
 import android.Manifest
 import android.app.role.RoleManager
+import android.app.ActivityOptions
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.graphics.Rect
 import android.os.Bundle
 import android.provider.Settings
 import android.view.KeyEvent
@@ -70,8 +72,24 @@ class StereoActivity : ComponentActivity() {
                 val packageName = action.removePrefix("app:")
                 val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
                 if (launchIntent != null) {
-                    runCatching { startActivity(launchIntent) }
-                        .onFailure { scene.setCameraStatus("Не удалось открыть приложение") }
+                    runCatching {
+                        val metrics = resources.displayMetrics
+                        val marginX = (metrics.widthPixels * 0.06f).toInt()
+                        val marginY = (metrics.heightPixels * 0.06f).toInt()
+                        val bounds = Rect(
+                            marginX,
+                            marginY,
+                            metrics.widthPixels - marginX,
+                            metrics.heightPixels - marginY
+                        )
+                        // Android may honour these bounds in freeform/desktop window mode.
+                        // On devices without that system feature it can still open full-screen.
+                        val options = ActivityOptions.makeBasic().setLaunchBounds(bounds)
+                        startActivity(launchIntent, options.toBundle())
+                    }.onFailure {
+                        runCatching { startActivity(launchIntent) }
+                            .onFailure { scene.setCameraStatus("Не удалось открыть приложение") }
+                    }
                 } else {
                     scene.setCameraStatus("Приложение больше недоступно")
                     scene.setInstalledApps(loadInstalledApps())
