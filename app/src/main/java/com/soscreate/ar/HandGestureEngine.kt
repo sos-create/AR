@@ -13,7 +13,6 @@ import java.net.URL
 import java.nio.ByteBuffer
 import kotlin.math.hypot
 import kotlin.math.min
-import kotlin.math.min
 
 data class HandPoint(
     val x: Float,
