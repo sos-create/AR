@@ -89,6 +89,10 @@ class StereoSceneView(
     private var detectedGesture = ""
     private var gestureConfidence = 0f
     private var detectedLandmarks: List<List<HandPoint>> = emptyList()
+    private var pinchDetected = false
+    private var twoHandsDetected = false
+    private var lastActionTime = 0L
+    private var lastRecenterTime = 0L
 
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private var touchDownX = 0f
@@ -170,6 +174,8 @@ class StereoSceneView(
         detectedGesture = input.gesture
         gestureConfidence = input.confidence
         detectedLandmarks = input.landmarks
+        pinchDetected = input.pinch
+        twoHandsDetected = input.twoHandSpread != null && input.handCount >= 2
 
         if (sceneKind == SceneKind.SPACE && input.twoHandSpread != null) {
             val previous = lastSpread
@@ -207,10 +213,22 @@ class StereoSceneView(
         lastHandY = input.y
 
         if (input.gesture != lastGesture) {
+            val now = android.os.SystemClock.elapsedRealtime()
             when (input.gesture) {
-                "Thumb_Up" -> onRecenter?.invoke()
+                "Thumb_Up" -> {
+                    if (now - lastRecenterTime >= 1_000L) {
+                        lastRecenterTime = now
+                        onRecenter?.invoke()
+                    }
+                }
                 "Victory" -> onExit?.invoke()
-                "Open_Palm" -> dispatchPanelTap(input.x, input.y)
+                "Open_Palm" -> {
+                    // Ignore a palm while the fingers are pinched, and debounce pose jitter.
+                    if (!input.pinch && now - lastActionTime >= 650L) {
+                        lastActionTime = now
+                        dispatchPanelTap(input.x, input.y)
+                    }
+                }
             }
             lastGesture = input.gesture
         }
@@ -244,10 +262,18 @@ class StereoSceneView(
 
         textPaint.textSize = dp(9f)
         textPaint.color = Color.argb(235, 224, 228, 245)
-        val gestureLabel = detectedGesture.takeIf { it.isNotBlank() } ?: "поза —"
+        val gestureLabel = if (detectedGesture.isNotBlank()) {
+            HandGestureLogic.describeGesture(detectedGesture)
+        } else {
+            "поза не определена"
+        }
+        val modeLabel = when {
+            pinchDetected -> "щипок: перемещение"
+            twoHandsDetected -> "две руки: масштаб"
+            else -> ""
+        }
         val handLabel = "рук: $detectedHandCount · $gestureLabel"
-        val status = cameraStatus.take(28) + " · " + handLabel + " · " +
-            (gestureConfidence * 100f).toInt() + "% · " + when (ARSettings.backgroundMode(context)) {
+        val status = handLabel + if (modeLabel.isNotBlank()) " · $modeLabel" else ""
             BackgroundMode.CAMERA -> "камера"
             BackgroundMode.DARK -> "тёмный фон"
             BackgroundMode.STARS -> "звёзды"
