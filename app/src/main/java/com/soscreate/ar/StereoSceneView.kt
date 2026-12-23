@@ -129,6 +129,7 @@ class StereoSceneView(
 
     private var cameraFrame: Bitmap? = null
     private var panelFrame: Bitmap? = null
+    private var spatialWindows: List<VrSpatialWindow> = emptyList()
     private var customBackground: Bitmap? = loadCustomBackground()
 
     private var yaw = 0f
@@ -182,6 +183,10 @@ class StereoSceneView(
     var onPanelScroll: ((Float) -> Unit)? = null
     var onHomeAction: ((String) -> Unit)? = null
     var onClosePanel: (() -> Unit)? = null
+    var onSpatialWindowTap: ((Int, Float, Float) -> Unit)? = null
+    var onSpatialWindowTouch: ((Int, Int, Float, Float) -> Unit)? = null
+    var onSpatialWindowClose: ((Int) -> Unit)? = null
+    var onSpatialWindowPoseChanged: ((Int, Float, Float, Float, Boolean) -> Unit)? = null
 
     init {
         isFocusable = true
@@ -195,6 +200,14 @@ class StereoSceneView(
         quickAppsPage = 0
         invalidate()
     }
+
+    fun setSpatialWindows(windows: List<VrSpatialWindow>) {
+        spatialWindows = windows
+        invalidate()
+    }
+
+    fun currentHeadYaw(): Float = yaw
+    fun currentHeadPitch(): Float = pitch
 
     fun setCameraFrame(bitmap: Bitmap) {
         post {
@@ -280,8 +293,12 @@ class StereoSceneView(
     }
 
     private enum class PanelGrabMode { NONE, MOVE, RESIZE }
+    private enum class SpatialGrabMode { NONE, MOVE, RESIZE, TOUCH }
 
     private var panelGrabMode = PanelGrabMode.NONE
+    private var grabbedSpatialWindowId: Int? = null
+    private var spatialTouchDisplayId: Int? = null
+    private var spatialGrabMode = SpatialGrabMode.NONE
     private var panelGrabLastX = 0f
     private var panelGrabLastY = 0f
     private var panelGrabStartRadius = 1f
@@ -306,7 +323,11 @@ class StereoSceneView(
         twoHandsDetected = input.twoHandSpread != null && input.handCount >= 2
 
         if (input.handCount == 0) {
-            // A lost owner hand must never leave a virtual mouse button held down.
+            // A lost owner hand must never leave a virtual touch held down.
+            spatialTouchDisplayId?.let { onSpatialWindowTouch?.invoke(it, MotionEvent.ACTION_CANCEL, pointerX, pointerY) }
+            spatialTouchDisplayId = null
+            grabbedSpatialWindowId = null
+            spatialGrabMode = SpatialGrabMode.NONE
             panelGrabMode = PanelGrabMode.NONE
             wasPinching = false
         }
@@ -315,7 +336,15 @@ class StereoSceneView(
             val previous = lastSpread
             if (previous != null && previous > 0.01f) {
                 val ratio = (input.twoHandSpread / previous).coerceIn(0.94f, 1.06f)
-                panelScale = (panelScale * ratio).coerceIn(0.58f, 1.65f)
+                val grabbed = grabbedSpatialWindowId?.let { id -> spatialWindows.firstOrNull { it.displayId == id } }
+                if (grabbed != null) {
+                    val nextScale = (grabbed.scale * ratio).coerceIn(0.55f, 1.6f)
+                    onSpatialWindowPoseChanged?.invoke(
+                        grabbed.displayId, grabbed.anchorYaw, grabbed.anchorPitch, nextScale, grabbed.headLocked
+                    )
+                } else {
+                    panelScale = (panelScale * ratio).coerceIn(0.58f, 1.65f)
+                }
             }
             lastSpread = input.twoHandSpread
         } else {
@@ -335,7 +364,7 @@ class StereoSceneView(
         when (input.buttonSignal) {
             "CLICK" -> dispatchPanelTap(input.x, input.y)
             "DOWN" -> if (sceneKind == SceneKind.SPACE && !quickMenuVisible) beginPanelGrab(input.x, input.y)
-            "UP" -> panelGrabMode = PanelGrabMode.NONE
+            "UP" -> finishPanelGrab()
         }
         if (sceneKind == SceneKind.SPACE && input.buttonHeld) {
             updatePanelGrab(input.x, input.y)
@@ -362,7 +391,77 @@ class StereoSceneView(
         postInvalidateOnAnimation()
     }
 
+    private data class SpatialWindowHit(
+        val window: VrSpatialWindow,
+        val x: Float,
+        val y: Float,
+        val rect: SpatialWindowRect
+    )
+
+    private fun spatialRect(window: VrSpatialWindow, eye: RectF, leftEye: Boolean): SpatialWindowRect =
+        SpatialWindowGeometry.project(
+            eyeLeft = eye.left,
+            eyeTop = eye.top,
+            eyeWidth = eye.width(),
+            eyeHeight = eye.height(),
+            headYaw = yaw,
+            headPitch = pitch,
+            anchorYaw = window.anchorYaw,
+            anchorPitch = window.anchorPitch,
+            distance = window.distance,
+            scale = window.scale,
+            headLocked = window.headLocked,
+            leftEye = leftEye
+        )
+
+    private fun findSpatialWindowHit(x: Float, y: Float): SpatialWindowHit? {
+        val eye = eyeRect(true)
+        val px = eye.left + eye.width() * x.coerceIn(0f, 1f)
+        val py = eye.top + eye.height() * y.coerceIn(0f, 1f)
+        return spatialWindows.asReversed().firstNotNullOfOrNull { window ->
+            val rect = spatialRect(window, eye, true)
+            if (rect.contains(px, py)) {
+                SpatialWindowHit(window, rect.normalizedX(px), rect.normalizedY(py), rect)
+            } else null
+        }
+    }
+
+    private fun finishPanelGrab() {
+        spatialTouchDisplayId?.let {
+            onSpatialWindowTouch?.invoke(it, MotionEvent.ACTION_UP, pointerX, pointerY)
+        }
+        spatialTouchDisplayId = null
+        grabbedSpatialWindowId = null
+        spatialGrabMode = SpatialGrabMode.NONE
+        panelGrabMode = PanelGrabMode.NONE
+    }
+
     private fun beginPanelGrab(x: Float, y: Float) {
+        val spatialHit = findSpatialWindowHit(x, y)
+        if (spatialHit != null) {
+            val window = spatialHit.window
+            grabbedSpatialWindowId = window.displayId
+            panelGrabLastX = x
+            panelGrabLastY = y
+            when {
+                spatialHit.x >= 0.86f && spatialHit.y >= 0.82f -> {
+                    spatialGrabMode = SpatialGrabMode.RESIZE
+                }
+                spatialHit.y <= 0.16f -> {
+                    spatialGrabMode = SpatialGrabMode.MOVE
+                }
+                else -> {
+                    spatialGrabMode = SpatialGrabMode.TOUCH
+                    spatialTouchDisplayId = window.displayId
+                    onSpatialWindowTouch?.invoke(
+                        window.displayId, MotionEvent.ACTION_DOWN, spatialHit.x, spatialHit.y
+                    )
+                }
+            }
+            panelGrabMode = PanelGrabMode.NONE
+            return
+        }
+
         val eye = eyeRect(true)
         val px = eye.left + eye.width() * x.coerceIn(0f, 1f)
         val py = eye.top + eye.height() * y.coerceIn(0f, 1f)
@@ -387,6 +486,49 @@ class StereoSceneView(
     }
 
     private fun updatePanelGrab(x: Float, y: Float) {
+        val grabbedId = grabbedSpatialWindowId
+        if (grabbedId != null) {
+            val window = spatialWindows.firstOrNull { it.displayId == grabbedId } ?: run {
+                finishPanelGrab()
+                return
+            }
+            when (spatialGrabMode) {
+                SpatialGrabMode.MOVE -> {
+                    if (window.headLocked) {
+                        window.headLocked = false
+                        window.anchorYaw = yaw
+                        window.anchorPitch = pitch
+                    }
+                    val nextYaw = SpatialWindowGeometry.shortestAngle(
+                        window.anchorYaw + (x - panelGrabLastX) * 112f
+                    )
+                    val nextPitch = (window.anchorPitch - (y - panelGrabLastY) * 82f).coerceIn(-78f, 78f)
+                    onSpatialWindowPoseChanged?.invoke(
+                        window.displayId, nextYaw, nextPitch, window.scale, window.headLocked
+                    )
+                }
+                SpatialGrabMode.RESIZE -> {
+                    val nextScale = (window.scale * (1f + (x - panelGrabLastX) * 2.2f))
+                        .coerceIn(0.55f, 1.6f)
+                    onSpatialWindowPoseChanged?.invoke(
+                        window.displayId, window.anchorYaw, window.anchorPitch, nextScale, window.headLocked
+                    )
+                }
+                SpatialGrabMode.TOUCH -> {
+                    findSpatialWindowHit(x, y)?.takeIf { it.window.displayId == grabbedId }?.let { hit ->
+                        onSpatialWindowTouch?.invoke(
+                            grabbedId, MotionEvent.ACTION_MOVE, hit.x, hit.y
+                        )
+                    }
+                }
+                SpatialGrabMode.NONE -> Unit
+            }
+            panelGrabLastX = x
+            panelGrabLastY = y
+            invalidate()
+            return
+        }
+
         val eye = eyeRect(true)
         when (panelGrabMode) {
             PanelGrabMode.MOVE -> {
@@ -496,7 +638,11 @@ class StereoSceneView(
         // the entire bitmap around the centre of the lens.
         drawEnvironment(canvas, eye, leftEye)
         drawSpatialHud(canvas, eye)
-        drawPanel(canvas, panelRect(eye, leftEye))
+        if (sceneKind == SceneKind.SPACE && spatialWindows.isNotEmpty()) {
+            drawSpatialWindows(canvas, eye, leftEye)
+        } else {
+            drawPanel(canvas, panelRect(eye, leftEye))
+        }
         if (quickMenuVisible) drawQuickMenu(canvas, eye)
 
         drawHandSkeleton(canvas, eye)
@@ -706,6 +852,89 @@ class StereoSceneView(
         }
         canvas.drawRoundRect(panel, dp(11f), dp(11f), panelBorder)
         drawWindowCloseButton(canvas, panel)
+    }
+
+    private fun drawSpatialWindows(canvas: Canvas, eye: RectF, leftEye: Boolean) {
+        spatialWindows.sortedByDescending { it.distance }.forEach { window ->
+            val rect = spatialRect(window, eye, leftEye)
+            val bounds = RectF(rect.left, rect.top, rect.right, rect.bottom)
+            val bitmap = window.bitmap
+            if (bitmap != null && !bitmap.isRecycled) {
+                val mesh = SpatialWindowGeometry.curvedMesh(rect, window.curvature, 20)
+                canvas.drawBitmapMesh(bitmap, 20, 1, mesh, 0, null, 0, bitmapPaint)
+            } else {
+                fillPaint.color = Color.rgb(14, 18, 33)
+                canvas.drawRoundRect(bounds, dp(9f), dp(9f), fillPaint)
+                hintPaint.textSize = (bounds.width() * 0.035f).coerceAtLeast(dp(8f))
+                canvas.drawText("Загрузка окна…", bounds.left + bounds.width() * 0.08f, bounds.centerY(), hintPaint)
+            }
+
+            val mesh = SpatialWindowGeometry.curvedMesh(rect, window.curvature, 20)
+            val path = android.graphics.Path()
+            path.moveTo(mesh[0], mesh[1])
+            for (column in 1..20) path.lineTo(mesh[column * 2], mesh[column * 2 + 1])
+            val bottomStart = 21 * 2
+            for (column in 20 downTo 0) {
+                val index = bottomStart + column * 2
+                path.lineTo(mesh[index], mesh[index + 1])
+            }
+            path.close()
+            borderPaint.color = Color.argb(230, 150, 139, 255)
+            borderPaint.strokeWidth = dp(1.2f)
+            canvas.drawPath(path, borderPaint)
+
+            val titleBar = RectF(
+                bounds.left + bounds.width() * 0.012f,
+                bounds.top + bounds.height() * 0.01f,
+                bounds.right - bounds.width() * 0.012f,
+                bounds.top + bounds.height() * 0.145f
+            )
+            fillPaint.color = Color.argb(190, 8, 12, 27)
+            canvas.drawRoundRect(titleBar, dp(5f), dp(5f), fillPaint)
+            titlePaint.textSize = (bounds.height() * 0.075f).coerceIn(dp(7f), dp(17f))
+            titlePaint.color = Color.WHITE
+            val title = trimText(window.title, titlePaint, bounds.width() * 0.62f)
+            canvas.drawText(
+                title,
+                bounds.left + bounds.width() * 0.16f,
+                bounds.top + bounds.height() * 0.105f,
+                titlePaint
+            )
+
+            val controlSize = (bounds.height() * 0.10f).coerceIn(dp(12f), dp(23f))
+            val controlY = bounds.top + bounds.height() * 0.035f
+            val pinRect = RectF(
+                bounds.left + bounds.width() * 0.025f,
+                controlY,
+                bounds.left + bounds.width() * 0.025f + controlSize,
+                controlY + controlSize
+            )
+            fillPaint.color = if (window.headLocked) Color.rgb(38, 185, 143) else Color.rgb(61, 72, 101)
+            canvas.drawRoundRect(pinRect, dp(4f), dp(4f), fillPaint)
+            titlePaint.textSize = controlSize * 0.70f
+            titlePaint.textAlign = Paint.Align.CENTER
+            canvas.drawText(if (window.headLocked) "H" else "W", pinRect.centerX(), pinRect.centerY() + titlePaint.textSize * 0.34f, titlePaint)
+            titlePaint.textAlign = Paint.Align.LEFT
+
+            val closeRect = RectF(
+                bounds.right - controlSize - bounds.width() * 0.025f,
+                controlY,
+                bounds.right - bounds.width() * 0.025f,
+                controlY + controlSize
+            )
+            canvas.drawRoundRect(closeRect, dp(4f), dp(4f), windowClosePaint)
+            val inset = controlSize * 0.30f
+            canvas.drawLine(
+                closeRect.left + inset, closeRect.top + inset,
+                closeRect.right - inset, closeRect.bottom - inset,
+                windowCloseGlyphPaint
+            )
+            canvas.drawLine(
+                closeRect.right - inset, closeRect.top + inset,
+                closeRect.left + inset, closeRect.bottom - inset,
+                windowCloseGlyphPaint
+            )
+        }
     }
 
     private fun drawWindowCloseButton(canvas: Canvas, panel: RectF) {
@@ -1215,6 +1444,27 @@ class StereoSceneView(
         if (quickMenuVisible) {
             dispatchQuickMenuTap(px, py, eye)
             return
+        }
+
+        if (sceneKind == SceneKind.SPACE) {
+            val hit = findSpatialWindowHit(x, y)
+            if (hit != null) {
+                when {
+                    hit.x >= 0.86f && hit.y <= 0.16f -> onSpatialWindowClose?.invoke(hit.window.displayId)
+                    hit.x <= 0.15f && hit.y <= 0.16f -> {
+                        val lock = !hit.window.headLocked
+                        onSpatialWindowPoseChanged?.invoke(
+                            hit.window.displayId,
+                            if (lock) yaw else hit.window.anchorYaw,
+                            if (lock) pitch else hit.window.anchorPitch,
+                            hit.window.scale,
+                            lock
+                        )
+                    }
+                    else -> onSpatialWindowTap?.invoke(hit.window.displayId, hit.x, hit.y)
+                }
+                return
+            }
         }
 
         val panel = panelRect(eye, true)

@@ -42,6 +42,7 @@ class ARSpaceActivity : ComponentActivity() {
     private var cameraFeed: CameraFeed? = null
     private var captureRunnable: Runnable? = null
     private var panelBitmap: Bitmap? = null
+    private var spatialWindowsListener: ((List<VrSpatialWindow>) -> Unit)? = null
 
     @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -98,6 +99,22 @@ class ARSpaceActivity : ComponentActivity() {
                 launchInstalledApp(action.removePrefix("app:"))
             }
         }
+        scene.onSpatialWindowTap = { displayId, x, y ->
+            SpatialPanelController.tap(displayId, x, y)
+        }
+        scene.onSpatialWindowTouch = { displayId, action, x, y ->
+            SpatialPanelController.injectTouch(displayId, action, x, y)
+        }
+        scene.onSpatialWindowClose = { displayId ->
+            SpatialPanelController.closeWindow(displayId)
+        }
+        scene.onSpatialWindowPoseChanged = { displayId, anchorYaw, anchorPitch, scale, headLocked ->
+            SpatialPanelController.updatePose(displayId, anchorYaw, anchorPitch, scale, headLocked)
+        }
+        spatialWindowsListener = { windows ->
+            if (::scene.isInitialized && !isDestroyed) scene.setSpatialWindows(windows)
+        }
+        SpatialPanelController.addFrameListener(spatialWindowsListener!!)
         scene.setInstalledApps(loadInstalledApps())
         scene.onPanelTap = { x, y -> dispatchWebTap(x, y) }
         scene.onPanelScroll = { verticalDelta ->
@@ -149,6 +166,9 @@ class ARSpaceActivity : ComponentActivity() {
         webView.destroy()
         panelBitmap?.recycle()
         panelBitmap = null
+        spatialWindowsListener?.let { SpatialPanelController.removeFrameListener(it) }
+        spatialWindowsListener = null
+        SpatialPanelController.closeAll()
         super.onDestroy()
     }
 
@@ -208,36 +228,16 @@ class ARSpaceActivity : ComponentActivity() {
     }
 
     private fun launchInstalledApp(packageName: String) {
-        val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
-        if (launchIntent == null) {
-            scene.setCameraStatus("Приложение больше недоступно")
-            scene.setInstalledApps(loadInstalledApps())
-            return
-        }
-
-        runCatching {
-            val metrics = resources.displayMetrics
-            val marginX = (metrics.widthPixels * 0.06f).toInt()
-            val marginY = (metrics.heightPixels * 0.06f).toInt()
-            val bounds = Rect(
-                marginX,
-                marginY,
-                metrics.widthPixels - marginX,
-                metrics.heightPixels - marginY
-            )
-            val supportsFreeform = packageManager.hasSystemFeature(
-                PackageManager.FEATURE_FREEFORM_WINDOW_MANAGEMENT
-            )
-            if (!supportsFreeform) {
-                scene.setCameraStatus("На прошивке нет freeform · приложение откроется отдельно")
-                startActivity(launchIntent)
-            } else {
-                val options = ActivityOptions.makeBasic().setLaunchBounds(bounds)
-                startActivity(launchIntent, options.toBundle())
-            }
-        }.onFailure {
-            runCatching { startActivity(launchIntent) }
-                .onFailure { scene.setCameraStatus("Не удалось открыть приложение") }
+        val app = loadInstalledApps().firstOrNull { it.packageName == packageName }
+        val label = app?.label ?: packageName
+        SpatialPanelController.openApp(
+            activity = this,
+            packageName = packageName,
+            title = label,
+            headYaw = scene.currentHeadYaw(),
+            headPitch = scene.currentHeadPitch()
+        ) { status ->
+            scene.setCameraStatus(status)
         }
     }
 
