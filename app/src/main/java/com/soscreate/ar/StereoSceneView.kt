@@ -58,6 +58,16 @@ class StereoSceneView(
         color = Color.WHITE
         style = Paint.Style.FILL
     }
+    private val windowClosePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(190, 48, 65)
+        style = Paint.Style.FILL
+    }
+    private val windowCloseGlyphPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        strokeWidth = dp(2.2f)
+        strokeCap = Paint.Cap.ROUND
+        style = Paint.Style.STROKE
+    }
 
     private var cameraFrame: Bitmap? = null
     private var panelFrame: Bitmap? = null
@@ -83,6 +93,9 @@ class StereoSceneView(
     private var homePage = 0
     private var homeAppsPage = 0
     private var installedApps: List<VrAppItem> = emptyList()
+    private var quickMenuVisible = false
+    private var quickAppsPage = 0
+    private var quickMenuProgress = 0f
 
     private var cameraStatus = "Ожидание камеры"
     private var gestureStatus = "Модель жестов ещё не загружена"
@@ -108,6 +121,7 @@ class StereoSceneView(
     var onPanelTap: ((Float, Float) -> Unit)? = null
     var onPanelScroll: ((Float) -> Unit)? = null
     var onHomeAction: ((String) -> Unit)? = null
+    var onClosePanel: (() -> Unit)? = null
 
     init {
         isFocusable = true
@@ -118,6 +132,7 @@ class StereoSceneView(
     fun setInstalledApps(apps: List<VrAppItem>) {
         installedApps = apps
         homeAppsPage = 0
+        quickAppsPage = 0
         invalidate()
     }
 
@@ -186,6 +201,12 @@ class StereoSceneView(
 
         detectedHandCount = input.handCount
         detectedGesture = input.gesture
+        quickMenuProgress = input.quickMenuProgress.coerceIn(0f, 1f)
+        if (input.quickMenuOpened) {
+            quickMenuVisible = true
+            quickAppsPage = 0
+            panelGrabMode = PanelGrabMode.NONE
+        }
         gestureConfidence = input.confidence
         detectedLandmarks = input.landmarks
         pinchDetected = input.pinch
@@ -220,7 +241,7 @@ class StereoSceneView(
 
         when (input.buttonSignal) {
             "CLICK" -> dispatchPanelTap(input.x, input.y)
-            "DOWN" -> if (sceneKind == SceneKind.SPACE) beginPanelGrab(input.x, input.y)
+            "DOWN" -> if (sceneKind == SceneKind.SPACE && !quickMenuVisible) beginPanelGrab(input.x, input.y)
             "UP" -> panelGrabMode = PanelGrabMode.NONE
         }
         if (sceneKind == SceneKind.SPACE && input.buttonHeld) {
@@ -373,6 +394,7 @@ class StereoSceneView(
         // the entire bitmap around the centre of the lens.
         drawEnvironment(canvas, eye, leftEye)
         drawPanel(canvas, panelRect(eye, leftEye))
+        if (quickMenuVisible) drawQuickMenu(canvas, eye)
 
         drawHandSkeleton(canvas, eye)
         drawPointer(canvas, eye)
@@ -549,6 +571,155 @@ class StereoSceneView(
             color = Color.argb(230, 150, 139, 255)
         }
         canvas.drawRoundRect(panel, dp(11f), dp(11f), panelBorder)
+        drawWindowCloseButton(canvas, panel)
+    }
+
+    private fun drawWindowCloseButton(canvas: Canvas, panel: RectF) {
+        val buttonSize = (panel.width() * 0.075f).coerceIn(dp(18f), dp(34f))
+        val margin = panel.width() * 0.018f
+        val button = RectF(
+            panel.right - buttonSize - margin,
+            panel.top + margin,
+            panel.right - margin,
+            panel.top + buttonSize + margin
+        )
+        canvas.drawRoundRect(button, buttonSize * 0.28f, buttonSize * 0.28f, windowClosePaint)
+        val inset = buttonSize * 0.34f
+        canvas.drawLine(
+            button.left + inset, button.top + inset,
+            button.right - inset, button.bottom - inset,
+            windowCloseGlyphPaint
+        )
+        canvas.drawLine(
+            button.right - inset, button.top + inset,
+            button.left + inset, button.bottom - inset,
+            windowCloseGlyphPaint
+        )
+    }
+
+    private fun quickMenuRect(eye: RectF): RectF = RectF(
+        eye.left + eye.width() * 0.09f,
+        eye.top + eye.height() * 0.12f,
+        eye.right - eye.width() * 0.09f,
+        eye.bottom - eye.height() * 0.10f
+    )
+
+    private fun drawQuickMenu(canvas: Canvas, eye: RectF) {
+        val menu = quickMenuRect(eye)
+        val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(235, 8, 11, 24) }
+        val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(139, 124, 255)
+            style = Paint.Style.STROKE
+            strokeWidth = dp(1.5f)
+        }
+        canvas.drawRoundRect(menu, dp(13f), dp(13f), shadow)
+        canvas.drawRoundRect(menu, dp(13f), dp(13f), outline)
+
+        titlePaint.color = Color.WHITE
+        titlePaint.textSize = menu.width() * 0.055f
+        canvas.drawText(
+            "БЫСТРЫЙ ЗАПУСК",
+            menu.left + menu.width() * 0.045f,
+            menu.top + menu.height() * 0.105f,
+            titlePaint
+        )
+
+        val close = RectF(
+            menu.right - menu.width() * 0.13f,
+            menu.top + menu.height() * 0.025f,
+            menu.right - menu.width() * 0.035f,
+            menu.top + menu.height() * 0.135f
+        )
+        canvas.drawRoundRect(close, dp(5f), dp(5f), windowClosePaint)
+        val inset = close.width() * 0.30f
+        canvas.drawLine(close.left + inset, close.top + inset, close.right - inset, close.bottom - inset, windowCloseGlyphPaint)
+        canvas.drawLine(close.right - inset, close.top + inset, close.left + inset, close.bottom - inset, windowCloseGlyphPaint)
+
+        textPaint.color = Color.rgb(205, 211, 235)
+        textPaint.textSize = menu.width() * 0.023f
+        canvas.drawText(
+            "Правая рука: три пальца согнуты, указательный вверх, большой горизонтально — 3 сек.",
+            menu.left + menu.width() * 0.045f,
+            menu.top + menu.height() * 0.17f,
+            textPaint
+        )
+        canvas.drawText(
+            "Двойное касание = клик · второе удержание = зажатая кнопка",
+            menu.left + menu.width() * 0.045f,
+            menu.top + menu.height() * 0.215f,
+            textPaint
+        )
+
+        val totalPages = ((installedApps.size + 5) / 6).coerceAtLeast(1)
+        val firstIndex = quickAppsPage * 6
+        installedApps.drop(firstIndex).take(6).forEachIndexed { index, app ->
+            val column = index % 2
+            val row = index / 2
+            val left = menu.left + menu.width() * (0.045f + column * 0.475f)
+            val top = menu.top + menu.height() * (0.265f + row * 0.185f)
+            val tile = RectF(
+                left,
+                top,
+                left + menu.width() * 0.43f,
+                top + menu.height() * 0.155f
+            )
+            fillPaint.color = Color.rgb(37, 43, 68)
+            canvas.drawRoundRect(tile, dp(7f), dp(7f), fillPaint)
+            titlePaint.color = Color.WHITE
+            titlePaint.textSize = menu.width() * 0.027f
+            val label = trimText(app.label, titlePaint, tile.width() * 0.88f)
+            canvas.drawText(
+                label,
+                tile.centerX() - titlePaint.measureText(label) / 2f,
+                tile.centerY() + menu.height() * 0.012f,
+                titlePaint
+            )
+        }
+
+        if (installedApps.isEmpty()) {
+            hintPaint.textSize = menu.width() * 0.03f
+            canvas.drawText(
+                "Приложения не найдены",
+                menu.left + menu.width() * 0.08f,
+                menu.centerY(),
+                hintPaint
+            )
+        }
+
+        hintPaint.textSize = menu.width() * 0.023f
+        canvas.drawText(
+            "‹ Назад",
+            menu.left + menu.width() * 0.05f,
+            menu.bottom - menu.height() * 0.045f,
+            hintPaint
+        )
+        val pageLabel = "${quickAppsPage + 1} / $totalPages"
+        canvas.drawText(
+            pageLabel,
+            menu.centerX() - hintPaint.measureText(pageLabel) / 2f,
+            menu.bottom - menu.height() * 0.045f,
+            hintPaint
+        )
+        canvas.drawText(
+            "Вперёд ›",
+            menu.right - menu.width() * 0.20f,
+            menu.bottom - menu.height() * 0.045f,
+            hintPaint
+        )
+        if (quickMenuProgress > 0f && quickMenuProgress < 1f) {
+            fillPaint.color = Color.rgb(139, 124, 255)
+            canvas.drawRoundRect(
+                RectF(
+                    menu.left + menu.width() * 0.045f,
+                    menu.bottom - menu.height() * 0.018f,
+                    menu.left + menu.width() * (0.045f + 0.90f * quickMenuProgress),
+                    menu.bottom - menu.height() * 0.008f
+                ),
+                dp(3f),
+                dp(3f),
+                fillPaint
+            )
+        }
     }
 
     private fun drawHomePanel(canvas: Canvas, panel: RectF) {
@@ -802,21 +973,72 @@ class StereoSceneView(
     private fun dispatchPanelTap(x: Float, y: Float) {
         if (width <= 0 || height <= 0) return
 
-        // The hand cursor is expressed in the camera crop, shared by both eye images.
-        // Hit-test once against the left-eye copy because the WebView itself is singular.
         val eye = eyeRect(true)
         val px = eye.left + eye.width() * x.coerceIn(0f, 1f)
         val py = eye.top + eye.height() * y.coerceIn(0f, 1f)
-        val panel = panelRect(eye, true)
 
+        if (quickMenuVisible) {
+            dispatchQuickMenuTap(px, py, eye)
+            return
+        }
+
+        val panel = panelRect(eye, true)
         if (panel.contains(px, py) && panel.width() > 0f && panel.height() > 0f) {
             val nx = ((px - panel.left) / panel.width()).coerceIn(0f, 1f)
             val ny = ((py - panel.top) / panel.height()).coerceIn(0f, 1f)
+
+            // Every virtual window has its own close control in the title corner.
+            if (nx >= 0.90f && ny <= 0.15f) {
+                if (sceneKind == SceneKind.SPACE) onClosePanel?.invoke() else onExit?.invoke()
+                return
+            }
+
             if (sceneKind == SceneKind.SPACE) {
                 onPanelTap?.invoke(nx, ny)
             } else {
                 dispatchHomePanelTap(nx, ny)
             }
+        }
+    }
+
+    private fun dispatchQuickMenuTap(px: Float, py: Float, eye: RectF) {
+        val menu = quickMenuRect(eye)
+        if (!menu.contains(px, py)) {
+            quickMenuVisible = false
+            invalidate()
+            return
+        }
+
+        val nx = (px - menu.left) / menu.width()
+        val ny = (py - menu.top) / menu.height()
+
+        if (nx >= 0.86f && ny <= 0.16f) {
+            quickMenuVisible = false
+            invalidate()
+            return
+        }
+
+        if (ny in 0.25f..0.76f) {
+            val column = if (nx < 0.50f) 0 else 1
+            val row = ((ny - 0.265f) / 0.185f).toInt().coerceIn(0, 2)
+            val index = quickAppsPage * 6 + row * 2 + column
+            val selected = installedApps.getOrNull(index)
+            if (selected != null) {
+                quickMenuVisible = false
+                onHomeAction?.invoke("app:" + selected.packageName)
+                invalidate()
+            }
+            return
+        }
+
+        if (ny >= 0.80f) {
+            val totalPages = ((installedApps.size + 5) / 6).coerceAtLeast(1)
+            when {
+                nx < 0.30f -> quickAppsPage = (quickAppsPage - 1).coerceAtLeast(0)
+                nx > 0.70f -> quickAppsPage = (quickAppsPage + 1).coerceAtMost(totalPages - 1)
+                else -> quickMenuVisible = false
+            }
+            invalidate()
         }
     }
 
