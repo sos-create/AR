@@ -224,7 +224,9 @@ class StereoSceneView(
                 "Victory" -> onExit?.invoke()
                 "Open_Palm" -> {
                     // Ignore a palm while the fingers are pinched, and debounce pose jitter.
-                    if (!input.pinch && now - lastActionTime >= 650L) {
+                    if (input.handCount == 1 && !input.pinch &&
+                        now - lastActionTime >= 650L
+                    ) {
                         lastActionTime = now
                         dispatchPanelTap(input.x, input.y)
                     }
