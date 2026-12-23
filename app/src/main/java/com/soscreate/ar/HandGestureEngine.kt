@@ -231,7 +231,13 @@ class HandGestureEngine(
 
             val debugLandmarks = hands.take(2).map { hand ->
                 hand.map { point ->
-                    val (x, y) = mapToVisibleCrop(bitmap, point.x(), point.y())
+                    val (x, y) = HandGestureLogic.mapToVisibleCropUnclamped(
+                        bitmap.width,
+                        bitmap.height,
+                        point.x(),
+                        point.y(),
+                        ARSettings.cropY(appContext)
+                    )
                     HandPoint(x, y)
                 }
             }
