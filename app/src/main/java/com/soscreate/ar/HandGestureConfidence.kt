@@ -43,14 +43,21 @@ class HandGestureConfidence(
             return stable
         }
 
+        val newest = samples.lastOrNull()
+        // A very clear new pose should not be held back by the accumulated weight of the old one.
+        if (newest != null && newest.name.isNotBlank() &&
+            newest.name != stable && newest.weight >= strongThreshold
+        ) {
+            stable = newest.name
+            return stable
+        }
+
         val weights = HashMap<String, Float>()
         samples.forEach { if (it.name.isNotBlank()) weights[it.name] = (weights[it.name] ?: 0f) + it.weight }
         val best = weights.maxByOrNull { it.value } ?: return stable
         val currentWeight = weights[stable] ?: 0f
-        val newest = samples.lastOrNull()
-        val strongImmediate = newest?.name == best.key && newest.weight >= strongThreshold
         if (best.key == stable) return stable
-        if (strongImmediate || (best.value >= minSwitchWeight && best.value >= currentWeight + 0.55f)) {
+        if (best.value >= minSwitchWeight && best.value >= currentWeight + 0.55f) {
             stable = best.key
         }
         return stable

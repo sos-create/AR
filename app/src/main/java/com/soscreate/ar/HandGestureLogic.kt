@@ -163,7 +163,7 @@ class PinchRatioFilter(
             val releaseThreshold = if (dragging) exitRatio + 0.12f else exitRatio
             if (ratio > releaseThreshold) {
                 exitFrames++
-                if (exitFrames >= if (dragging) 3 else 2) {
+                if (exitFrames >= 2) {
                     active = false
                     exitFrames = 0
                 }
