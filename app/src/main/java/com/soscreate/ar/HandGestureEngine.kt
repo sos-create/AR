@@ -15,23 +15,21 @@ import java.nio.ByteBuffer
 import kotlin.math.hypot
 import kotlin.math.min
 
-data class HandPoint(
-    val x: Float,
-    val y: Float
-)
+data class HandPoint(val x: Float, val y: Float)
 
 data class HandInput(
     /** Coordinates normalized to the exact square camera crop visible through the lenses. */
     val x: Float,
     val y: Float,
-    /** Stable MediaPipe canned gesture name, or empty string when no pose is classified. */
     val gesture: String,
     val pinch: Boolean,
-    /** Distance between the two wrist landmarks, normalized to the shorter frame dimension. */
     val twoHandSpread: Float?,
     val handCount: Int = 0,
     val confidence: Float = 0f,
-    val landmarks: List<List<HandPoint>> = emptyList()
+    val landmarks: List<List<HandPoint>> = emptyList(),
+    /** PinchButtonController.Signal name: NONE, CLICK, DOWN or UP. */
+    val buttonSignal: String = "NONE",
+    val buttonHeld: Boolean = false
 )
 
 class HandGestureEngine(
@@ -43,6 +41,10 @@ class HandGestureEngine(
         private const val MODEL_URL =
             "https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task"
         private const val MIN_MODEL_BYTES = 1_000_000L
+        private const val OWNER_MATCH_THRESHOLD = 0.20f
+        private const val CALIBRATION_MIN_SAMPLES = 12
+        private const val CALIBRATION_MIN_FRAMES = 32
+        private const val CALIBRATION_MAX_FRAMES = 78
     }
 
     private val appContext = context.applicationContext
@@ -55,8 +57,19 @@ class HandGestureEngine(
 
     private var pinchActive = false
     private val gestureStabilizer = GestureStabilizer(framesRequired = 2)
+    private val pinchButtonController = PinchButtonController()
+
+    private var calibrationActive = ARSettings.isOwnerHandCalibrationRequested(appContext)
+    private var calibrationFrames = 0
+    private var lastCalibrationStatus = 0L
+    private val calibrationSamples = mutableMapOf<String, MutableList<FloatArray>>()
 
     init {
+        if (calibrationActive) {
+            onStatus("Калибровка рук владельца: покажи обе руки перед камерой")
+        } else if (!ARSettings.hasOwnerHandProfiles(appContext)) {
+            onStatus("Руки заблокированы до калибровки владельца в настройках")
+        }
         Thread({ initialize() }, "AR-Gesture-Model").apply {
             isDaemon = true
             start()
@@ -82,9 +95,9 @@ class HandGestureEngine(
                 )
                 .setRunningMode(RunningMode.VIDEO)
                 .setNumHands(2)
-                .setMinHandDetectionConfidence(0.45f)
-                .setMinHandPresenceConfidence(0.45f)
-                .setMinTrackingConfidence(0.45f)
+                .setMinHandDetectionConfidence(0.50f)
+                .setMinHandPresenceConfidence(0.50f)
+                .setMinTrackingConfidence(0.50f)
                 .build()
 
             val created = GestureRecognizer.createFromOptions(appContext, options)
@@ -93,7 +106,11 @@ class HandGestureEngine(
                 return
             }
             recognizer = created
-            onStatus("Распознавание рук готово · максимум 2 руки")
+            onStatus(
+                if (calibrationActive) "Модель готова · выполняется калибровка рук"
+                else if (ARSettings.hasOwnerHandProfiles(appContext)) "Распознавание готово · фильтр владельца активен"
+                else "Распознавание готово · требуется калибровка владельца"
+            )
         } catch (error: Exception) {
             onStatus("Жесты недоступны: " + (error.message ?: "ошибка модели"))
         }
@@ -161,150 +178,276 @@ class HandGestureEngine(
         try {
             mpImage = BitmapImageBuilder(bitmap).build()
             val result = current.recognizeForVideo(mpImage, SystemClock.elapsedRealtime())
-            val hands = result.landmarks()
-            val categories = result.gestures()
+            val rawHands = result.landmarks()
+            val rawCategories = result.gestures()
+            val handedness = result.handedness()
+            val worldHands = result.worldLandmarks()
 
-            if (hands.isEmpty()) {
-                pinchActive = false
-                gestureStabilizer.reset()
-                onInput(
-                    HandInput(
-                        x = 0.5f,
-                        y = 0.5f,
-                        gesture = "",
-                        pinch = false,
-                        twoHandSpread = null,
-                        handCount = 0,
-                        confidence = 0f
+            if (calibrationActive) {
+                collectOwnerCalibration(rawHands, handedness, worldHands)
+                if (calibrationActive) {
+                    publishHands(
+                        bitmap = bitmap,
+                        hands = rawHands,
+                        categories = rawCategories,
+                        originalIndices = rawHands.indices.toList(),
+                        allowActions = false
                     )
-                )
+                    return
+                }
+            }
+
+            val ownerIndices = rawHands.indices.filter { index ->
+                val side = handedness.getOrNull(index)?.firstOrNull()?.categoryName().orEmpty()
+                val reference = ARSettings.ownerHandProfile(appContext, side)
+                val candidate = worldHands.getOrNull(index)?.let { points ->
+                    HandOwnerFingerprint.create(
+                        points.map { point ->
+                            HandVectorPoint(point.x(), point.y(), point.z())
+                        }
+                    )
+                }
+                reference != null && candidate != null &&
+                    HandOwnerFingerprint.matches(
+                        reference,
+                        candidate,
+                        OWNER_MATCH_THRESHOLD
+                    )
+            }
+
+            if (ownerIndices.isEmpty()) {
+                publishNoHands()
                 return
             }
 
-            // Prefer the hand whose gesture classifier is most confident. This keeps the
-            // pointer attached to the same clearly posed hand when both hands are visible.
-            val activeHandIndex = hands.indices.maxByOrNull { index ->
-                val candidate = categories.getOrNull(index)?.firstOrNull()
-                val name = candidate?.categoryName().orEmpty()
-                val score = candidate?.score() ?: 0f
-                if (name.isNotBlank() && name != "None" &&
-                    score >= HandGestureLogic.MIN_GESTURE_CONFIDENCE
-                ) {
-                    score + 1f
-                } else {
-                    score
-                }
-            } ?: 0
-
-            // A pinch may be made with either hand. Do not bind it only to the hand
-            // whose canned gesture label happens to have the highest classifier score.
-            val pinchCandidate = hands.mapIndexedNotNull { index, hand ->
-                val indexLandmark = hand.getOrNull(8)
-                val thumbLandmark = hand.getOrNull(4)
-                if (indexLandmark == null || thumbLandmark == null) {
-                    null
-                } else {
-                    val dx = (indexLandmark.x() - thumbLandmark.x()) * bitmap.width
-                    val dy = (indexLandmark.y() - thumbLandmark.y()) * bitmap.height
-                    val distance = hypot(dx, dy) / min(bitmap.width, bitmap.height).toFloat()
-                    index to distance
-                }
-            }.minByOrNull { it.second }
-
-            pinchActive = pinchCandidate?.let {
-                HandGestureLogic.isPinching(it.second, pinchActive)
-            } ?: false
-
-            val pointerHandIndex = if (pinchActive) {
-                pinchCandidate?.first ?: activeHandIndex
-            } else {
-                activeHandIndex
-            }
-            val firstHand = hands[pointerHandIndex]
-            val indexTip = firstHand.getOrNull(8)
-
-            val sourceX = indexTip?.x() ?: 0.5f
-            val sourceY = indexTip?.y() ?: 0.5f
-            val (cursorX, cursorY) = mapToVisibleCrop(bitmap, sourceX, sourceY)
-
-            val firstCategory = categories.getOrNull(activeHandIndex)?.firstOrNull()
-            val categoryName = firstCategory?.categoryName().orEmpty()
-            val categoryScore = firstCategory?.score() ?: 0f
-            val rawGesture = categoryName
-                .takeIf {
-                    it.isNotBlank() &&
-                        it != "None" &&
-                        categoryScore >= HandGestureLogic.MIN_GESTURE_CONFIDENCE
-                }
-                .orEmpty()
-            val gesture = stabilizeGesture(rawGesture)
-
-            val twoHandSpread = if (hands.size >= 2) {
-                val wristA = hands[0].firstOrNull()
-                val wristB = hands[1].firstOrNull()
-                if (wristA != null && wristB != null) {
-                    val dx = (wristA.x() - wristB.x()) * bitmap.width
-                    val dy = (wristA.y() - wristB.y()) * bitmap.height
-                    (hypot(dx, dy) / min(bitmap.width, bitmap.height).toFloat())
-                        .coerceIn(0.05f, 2.0f)
-                } else {
-                    null
-                }
-            } else {
-                null
-            }
-
-            val debugLandmarks = hands.take(2).map { hand ->
-                hand.map { point ->
-                    val (x, y) = HandGestureLogic.mapToVisibleCropUnclamped(
-                        bitmap.width,
-                        bitmap.height,
-                        point.x(),
-                        point.y(),
-                        ARSettings.cropY(appContext)
-                    )
-                    HandPoint(x, y)
-                }
-            }
-
-            onInput(
-                HandInput(
-                    x = cursorX,
-                    y = cursorY,
-                    gesture = gesture,
-                    pinch = pinchActive,
-                    twoHandSpread = twoHandSpread,
-                    handCount = hands.size.coerceAtMost(2),
-                    confidence = if (rawGesture.isNotBlank()) categoryScore.coerceIn(0f, 1f) else 0f,
-                    landmarks = debugLandmarks
-                )
+            publishHands(
+                bitmap = bitmap,
+                hands = ownerIndices.map { rawHands[it] },
+                categories = rawCategories,
+                originalIndices = ownerIndices,
+                allowActions = true
             )
         } catch (error: Exception) {
-            // Keep the camera analyzer alive, but expose a useful error in the live HUD.
+            publishNoHands()
             onStatus("Ошибка распознавания рук: " + (error.message ?: "неизвестно"))
         } finally {
             mpImage?.close()
         }
     }
 
-    /**
-     * The camera background is drawn from a square 82% crop, not the entire 4:3 frame.
-     * Remap landmarks into that same crop, otherwise the cursor and click point drift away
-     * from the visible hand.
-     */
-    private fun mapToVisibleCrop(bitmap: Bitmap, x: Float, y: Float): Pair<Float, Float> =
-        HandGestureLogic.mapToVisibleCrop(
-            bitmap.width,
-            bitmap.height,
-            x,
-            y,
-            ARSettings.cropY(appContext)
-        )
+    private fun collectOwnerCalibration(
+        hands: List<List<com.google.mediapipe.tasks.components.containers.NormalizedLandmark>>,
+        handedness: List<List<com.google.mediapipe.tasks.components.containers.Category>>,
+        worldHands: List<List<com.google.mediapipe.tasks.components.containers.Landmark>>
+    ) {
+        calibrationFrames++
+        hands.indices.forEach { index ->
+            val side = handedness.getOrNull(index)?.firstOrNull()?.categoryName().orEmpty()
+            if (side != "Left" && side != "Right") return@forEach
+            val points = worldHands.getOrNull(index) ?: return@forEach
+            val fingerprint = HandOwnerFingerprint.create(
+                points.map { HandVectorPoint(it.x(), it.y(), it.z()) }
+            ) ?: return@forEach
+            calibrationSamples.getOrPut(side) { mutableListOf() }.add(fingerprint)
+        }
 
-    private fun stabilizeGesture(raw: String): String = gestureStabilizer.update(raw)
+        val leftCount = calibrationSamples["Left"]?.size ?: 0
+        val rightCount = calibrationSamples["Right"]?.size ?: 0
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastCalibrationStatus >= 650L) {
+            lastCalibrationStatus = now
+            onStatus("Калибровка владельца: левая $leftCount · правая $rightCount")
+        }
+
+        val bothReady = leftCount >= CALIBRATION_MIN_SAMPLES &&
+            rightCount >= CALIBRATION_MIN_SAMPLES &&
+            calibrationFrames >= CALIBRATION_MIN_FRAMES
+        val partialReady = calibrationFrames >= CALIBRATION_MAX_FRAMES &&
+            (leftCount >= CALIBRATION_MIN_SAMPLES || rightCount >= CALIBRATION_MIN_SAMPLES)
+
+        if (bothReady || partialReady) {
+            var saved = 0
+            listOf("Left", "Right").forEach { side ->
+                val samples = calibrationSamples[side].orEmpty()
+                val average = HandOwnerFingerprint.average(samples)
+                if (average != null && samples.size >= CALIBRATION_MIN_SAMPLES) {
+                    ARSettings.saveOwnerHandProfile(appContext, side, average)
+                    saved++
+                }
+            }
+            if (saved > 0) {
+                ARSettings.finishOwnerHandCalibration(appContext)
+                calibrationActive = false
+                onStatus(
+                    if (saved == 2) "Калибровка завершена · распознаются только две руки владельца"
+                    else "Калибровка завершена для одной руки · для управления двумя руками повтори калибровку"
+                )
+                calibrationSamples.clear()
+            }
+        } else if (calibrationFrames >= CALIBRATION_MAX_FRAMES && leftCount == 0 && rightCount == 0) {
+            calibrationFrames = 0
+            onStatus("Руки не распознаны · покажи ладони целиком и держи их в кадре")
+        }
+    }
+
+    private fun publishHands(
+        bitmap: Bitmap,
+        hands: List<List<com.google.mediapipe.tasks.components.containers.NormalizedLandmark>>,
+        categories: List<List<com.google.mediapipe.tasks.components.containers.Category>>,
+        originalIndices: List<Int>,
+        allowActions: Boolean
+    ) {
+        if (hands.isEmpty()) {
+            publishNoHands()
+            return
+        }
+
+        val activeHandIndex = hands.indices.maxByOrNull { localIndex ->
+            val candidate = categories.getOrNull(originalIndices[localIndex])?.firstOrNull()
+            val score = candidate?.score() ?: 0f
+            val name = candidate?.categoryName().orEmpty()
+            if (name.isNotBlank() && name != "None" &&
+                score >= HandGestureLogic.MIN_GESTURE_CONFIDENCE
+            ) score + 1f else score
+        } ?: 0
+
+        val pinchCandidate = hands.mapIndexedNotNull { index, hand ->
+            val indexLandmark = hand.getOrNull(8)
+            val thumbLandmark = hand.getOrNull(4)
+            if (indexLandmark == null || thumbLandmark == null) null else {
+                val dx = (indexLandmark.x() - thumbLandmark.x()) * bitmap.width
+                val dy = (indexLandmark.y() - thumbLandmark.y()) * bitmap.height
+                val distance = hypot(dx, dy) / min(bitmap.width, bitmap.height).toFloat()
+                index to distance
+            }
+        }.minByOrNull { it.second }
+
+        pinchActive = if (allowActions) {
+            pinchCandidate?.let {
+                HandGestureLogic.isPinching(it.second, pinchActive)
+            } ?: false
+        } else {
+            false
+        }
+
+        val pointerHandIndex = if (pinchActive) {
+            pinchCandidate?.first ?: activeHandIndex
+        } else {
+            activeHandIndex
+        }
+        val pointerHand = hands[pointerHandIndex]
+        val indexTip = pointerHand.getOrNull(8)
+        val thumbTip = pointerHand.getOrNull(4)
+
+        val sourceX: Float
+        val sourceY: Float
+        if (pinchActive && indexTip != null && thumbTip != null) {
+            sourceX = (indexTip.x() + thumbTip.x()) * 0.5f
+            sourceY = (indexTip.y() + thumbTip.y()) * 0.5f
+        } else {
+            sourceX = indexTip?.x() ?: 0.5f
+            sourceY = indexTip?.y() ?: 0.5f
+        }
+        val (cursorX, cursorY) = mapToVisibleCrop(bitmap, sourceX, sourceY)
+
+        val sourceCategoryIndex = originalIndices[activeHandIndex]
+        val firstCategory = categories.getOrNull(sourceCategoryIndex)?.firstOrNull()
+        val categoryName = firstCategory?.categoryName().orEmpty()
+        val categoryScore = firstCategory?.score() ?: 0f
+        val rawGesture = categoryName.takeIf {
+            it.isNotBlank() && it != "None" &&
+                categoryScore >= HandGestureLogic.MIN_GESTURE_CONFIDENCE
+        }.orEmpty()
+        val gesture = if (allowActions) gestureStabilizer.update(rawGesture) else ""
+
+        val twoHandSpread = if (hands.size >= 2 && allowActions) {
+            val wristA = hands[0].firstOrNull()
+            val wristB = hands[1].firstOrNull()
+            if (wristA != null && wristB != null) {
+                val dx = (wristA.x() - wristB.x()) * bitmap.width
+                val dy = (wristA.y() - wristB.y()) * bitmap.height
+                (hypot(dx, dy) / min(bitmap.width, bitmap.height).toFloat())
+                    .coerceIn(0.05f, 2.0f)
+            } else null
+        } else null
+
+        val debugLandmarks = hands.take(2).map { hand ->
+            hand.map { point ->
+                val (x, y) = HandGestureLogic.mapToVisibleCropUnclamped(
+                    bitmap.width,
+                    bitmap.height,
+                    point.x(),
+                    point.y(),
+                    ARSettings.cropY(appContext)
+                )
+                HandPoint(x, y)
+            }
+        }
+
+        val buttonSignal = if (allowActions) {
+            pinchButtonController.update(
+                contact = pinchActive,
+                handPresent = true,
+                nowMs = SystemClock.elapsedRealtime()
+            )
+        } else {
+            "NONE"
+        }
+
+        onInput(
+            HandInput(
+                x = cursorX,
+                y = cursorY,
+                gesture = gesture,
+                pinch = pinchActive,
+                twoHandSpread = twoHandSpread,
+                handCount = hands.size.coerceAtMost(2),
+                confidence = if (rawGesture.isNotBlank()) categoryScore.coerceIn(0f, 1f) else 0f,
+                landmarks = debugLandmarks,
+                buttonSignal = buttonSignal.name,
+                buttonHeld = pinchButtonController.isHeld
+            )
+        )
+    }
+
+    private fun publishNoHands() {
+        pinchActive = false
+        gestureStabilizer.reset()
+        val buttonSignal = pinchButtonController.update(
+            contact = false,
+            handPresent = false,
+            nowMs = SystemClock.elapsedRealtime()
+        )
+        onInput(
+            HandInput(
+                x = 0.5f,
+                y = 0.5f,
+                gesture = "",
+                pinch = false,
+                twoHandSpread = null,
+                handCount = 0,
+                confidence = 0f,
+                buttonSignal = buttonSignal.name,
+                buttonHeld = false
+            )
+        )
+    }
+
+    private fun mapToVisibleCrop(
+        bitmap: Bitmap,
+        x: Float,
+        y: Float
+    ): Pair<Float, Float> = HandGestureLogic.mapToVisibleCrop(
+        bitmap.width,
+        bitmap.height,
+        x,
+        y,
+        ARSettings.cropY(appContext)
+    )
 
     fun close() {
         closed = true
+        pinchButtonController.reset()
         runCatching { recognizer?.close() }
         recognizer = null
     }
