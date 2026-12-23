@@ -274,12 +274,6 @@ class StereoSceneView(
         }
         val handLabel = "рук: $detectedHandCount · $gestureLabel"
         val status = handLabel + if (modeLabel.isNotBlank()) " · $modeLabel" else ""
-            BackgroundMode.CAMERA -> "камера"
-            BackgroundMode.DARK -> "тёмный фон"
-            BackgroundMode.STARS -> "звёзды"
-            BackgroundMode.BLUE -> "синий фон"
-            BackgroundMode.IMAGE -> "свой фон"
-        }
         canvas.drawText(status, dp(12f), height - dp(10f), textPaint)
     }
 
