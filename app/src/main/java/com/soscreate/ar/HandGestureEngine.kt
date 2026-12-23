@@ -389,10 +389,17 @@ class HandGestureEngine(
         val firstCategory = categories.getOrNull(sourceCategoryIndex)?.firstOrNull()
         val categoryName = firstCategory?.categoryName().orEmpty()
         val categoryScore = firstCategory?.score() ?: 0f
-        val rawGesture = categoryName.takeIf {
+        val mediaPipeGesture = categoryName.takeIf {
             it.isNotBlank() && it != "None" &&
                 categoryScore >= HandGestureLogic.MIN_GESTURE_CONFIDENCE
         }.orEmpty()
+        // MediaPipe's gesture head can return "None" or a low-confidence label
+        // during partial occlusion. Landmark geometry provides a deterministic
+        // fallback for the UI's core poses (open palm, fist, pointing, V, thumb-up).
+        val landmarkGesture = HandPoseClassifier.classify(
+            pointerHand.map { point -> HandPoint(point.x(), point.y()) }
+        ).orEmpty()
+        val rawGesture = mediaPipeGesture.ifBlank { landmarkGesture }
         val gesture = if (allowActions) gestureStabilizer.update(rawGesture) else ""
 
         val twoHandSpread = if (hands.size >= 2 && allowActions) {
