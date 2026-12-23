@@ -391,7 +391,7 @@ class HandGestureEngine(
                 nowMs = SystemClock.elapsedRealtime()
             )
         } else {
-            "NONE"
+            PinchButtonController.Signal.NONE
         }
 
         onInput(
