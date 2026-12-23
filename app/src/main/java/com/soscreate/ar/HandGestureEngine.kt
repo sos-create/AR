@@ -184,7 +184,16 @@ class HandGestureEngine(
             // Prefer the hand whose gesture classifier is most confident. This keeps the
             // pointer attached to the same clearly posed hand when both hands are visible.
             val activeHandIndex = hands.indices.maxByOrNull { index ->
-                categories.getOrNull(index)?.firstOrNull()?.score() ?: 0f
+                val candidate = categories.getOrNull(index)?.firstOrNull()
+                val name = candidate?.categoryName().orEmpty()
+                val score = candidate?.score() ?: 0f
+                if (name.isNotBlank() && name != "None" &&
+                    score >= HandGestureLogic.MIN_GESTURE_CONFIDENCE
+                ) {
+                    score + 1f
+                } else {
+                    score
+                }
             } ?: 0
             val firstHand = hands[activeHandIndex]
             val indexTip = firstHand.getOrNull(8)
