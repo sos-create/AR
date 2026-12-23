@@ -1,13 +1,14 @@
 package com.soscreate.ar
 
 /**
- * Converts two quick thumb/index contacts into a click, or a second sustained
- * contact into a held button. Losing the hand always releases the button.
+ * Two short index-to-thumb taps make a click. A sustained second pinch is
+ * reserved for gesture 3 (grabbing/moving a virtual window); it is not needed
+ * to generate a click. Releasing/loss of tracking always releases a grab.
  */
 class PinchButtonController(
-    private val firstTapMaxMs: Long = 260L,
-    private val doubleTapWindowMs: Long = 360L,
-    private val holdThresholdMs: Long = 180L
+    private val firstTapMaxMs: Long = 300L,
+    private val doubleTapWindowMs: Long = 420L,
+    private val holdThresholdMs: Long = 260L
 ) {
     enum class Signal { NONE, CLICK, DOWN, UP }
     private enum class Stage { IDLE, FIRST_CONTACT, WAIT_SECOND, SECOND_CONTACT, HELD }
@@ -27,22 +28,18 @@ class PinchButtonController(
         }
 
         when (stage) {
-            Stage.IDLE -> {
-                if (contact) {
-                    stage = Stage.FIRST_CONTACT
-                    contactStartedAt = nowMs
-                }
+            Stage.IDLE -> if (contact) {
+                stage = Stage.FIRST_CONTACT
+                contactStartedAt = nowMs
             }
 
-            Stage.FIRST_CONTACT -> {
-                if (!contact) {
-                    val duration = nowMs - contactStartedAt
-                    if (duration in 1..firstTapMaxMs) {
-                        stage = Stage.WAIT_SECOND
-                        firstReleasedAt = nowMs
-                    } else {
-                        reset()
-                    }
+            Stage.FIRST_CONTACT -> if (!contact) {
+                val duration = nowMs - contactStartedAt
+                if (duration in 1..firstTapMaxMs) {
+                    stage = Stage.WAIT_SECOND
+                    firstReleasedAt = nowMs
+                } else {
+                    reset()
                 }
             }
 
@@ -67,15 +64,13 @@ class PinchButtonController(
                 if (!contact) {
                     val duration = nowMs - contactStartedAt
                     reset()
-                    if (duration < holdThresholdMs) return Signal.CLICK
+                    if (duration in 1 until holdThresholdMs) return Signal.CLICK
                 }
             }
 
-            Stage.HELD -> {
-                if (!contact) {
-                    reset()
-                    return Signal.UP
-                }
+            Stage.HELD -> if (!contact) {
+                reset()
+                return Signal.UP
             }
         }
         return Signal.NONE
