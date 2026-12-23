@@ -274,9 +274,21 @@ class StereoSceneView(
             twoHandsDetected -> "две руки: масштаб"
             else -> ""
         }
-        val handLabel = "рук: $detectedHandCount · $gestureLabel"
-        val status = handLabel + if (modeLabel.isNotBlank()) " · $modeLabel" else ""
-        canvas.drawText(status, dp(12f), height - dp(10f), textPaint)
+        val handLabel = if (detectedHandCount == 0) {
+            "рук не видно"
+        } else {
+            val confidenceLabel = if (gestureConfidence > 0f) {
+                " · ${(gestureConfidence * 100f).toInt()}%"
+            } else {
+                ""
+            }
+            "рук: $detectedHandCount · $gestureLabel$confidenceLabel"
+        }
+        val status = cameraStatus.take(18) + " · " + handLabel +
+            if (modeLabel.isNotBlank()) " · $modeLabel" else ""
+        val maxTextWidth = (width - dp(24f)).coerceAtLeast(dp(40f))
+        val visibleStatus = trimText(status, textPaint, maxTextWidth)
+        canvas.drawText(visibleStatus, dp(12f), height - dp(10f), textPaint)
     }
 
     private fun drawEye(canvas: Canvas, eye: RectF, leftEye: Boolean) {
