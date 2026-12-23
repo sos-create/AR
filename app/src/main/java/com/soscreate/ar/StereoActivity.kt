@@ -73,7 +73,7 @@ class StereoActivity : ComponentActivity() {
     @Deprecated("Deprecated in Android SDK; required for runtime camera permission callback")
     override fun onRequestPermissionsResult(
         requestCode: Int,
-        permissions: Array<out String>,
+        permissions: Array<String>,
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
