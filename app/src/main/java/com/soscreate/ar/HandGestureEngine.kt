@@ -15,7 +15,7 @@ import java.nio.ByteBuffer
 import kotlin.math.hypot
 import kotlin.math.min
 
-data class HandPoint(val x: Float, val y: Float)
+data class HandPoint(val x: Float, val y: Float, val z: Float = 0f)
 
 data class HandInput(
     /** Coordinates normalized to the exact square camera crop visible through the lenses. */
@@ -448,7 +448,7 @@ class HandGestureEngine(
                     point.y(),
                     ARSettings.cropY(appContext)
                 )
-                HandPoint(x, y)
+                HandPoint(x, y, point.z())
             }
         }
 
@@ -470,7 +470,11 @@ class HandGestureEngine(
                 pinch = pinchActive,
                 twoHandSpread = twoHandSpread,
                 handCount = hands.size.coerceAtMost(2),
-                confidence = if (rawGesture.isNotBlank()) categoryScore.coerceIn(0f, 1f) else 0f,
+                confidence = when {
+                    mediaPipeGesture.isNotBlank() -> categoryScore.coerceIn(0f, 1f)
+                    landmarkGesture.isNotBlank() -> 0.66f
+                    else -> 0f
+                },
                 landmarks = debugLandmarks,
                 buttonSignal = buttonSignal.name,
                 buttonHeld = pinchButtonController.isHeld,

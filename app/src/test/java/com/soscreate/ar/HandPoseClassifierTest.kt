@@ -2,6 +2,7 @@ package com.soscreate.ar
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertNotEquals
 import org.junit.Test
 
 class HandPoseClassifierTest {
@@ -38,6 +39,38 @@ class HandPoseClassifierTest {
         points[3] = HandPoint(0.34f, 0.53f)
         points[4] = HandPoint(0.31f, 0.35f)
         assertEquals("Thumb_Up", HandPoseClassifier.classify(points))
+    }
+
+    @Test
+    fun recognizesOpenPalmWhenAllFourFingersAreExtended() {
+        assertEquals("Open_Palm", HandPoseClassifier.classify(handPose(
+            index = FingerPose.EXTENDED,
+            middle = FingerPose.EXTENDED,
+            ring = FingerPose.EXTENDED,
+            little = FingerPose.EXTENDED
+        )))
+    }
+
+    @Test
+    fun recognizesPointingUpWhenOnlyTheIndexFingerIsExtended() {
+        assertEquals("Pointing_Up", HandPoseClassifier.classify(handPose(
+            index = FingerPose.EXTENDED,
+            middle = FingerPose.CURLED,
+            ring = FingerPose.CURLED,
+            little = FingerPose.CURLED
+        )))
+    }
+
+    @Test
+    fun doesNotCallAHorizontalIndexFingerPointingUp() {
+        val points = handPose(
+            index = FingerPose.EXTENDED,
+            middle = FingerPose.CURLED,
+            ring = FingerPose.CURLED,
+            little = FingerPose.CURLED
+        ).toMutableList()
+        points[8] = HandPoint(0.62f, 0.61f)
+        assertNotEquals("Pointing_Up", HandPoseClassifier.classify(points))
     }
 
     @Test

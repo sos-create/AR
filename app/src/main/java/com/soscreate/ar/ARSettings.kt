@@ -17,6 +17,7 @@ object ARSettings {
     private const val KEY_OWNER_LEFT = "owner_hand_left"
     private const val KEY_OWNER_RIGHT = "owner_hand_right"
     private const val KEY_OWNER_CALIBRATION = "owner_hand_calibration_requested"
+    private const val KEY_PANEL_HEAD_LOCKED = "panel_head_locked"
 
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -101,6 +102,13 @@ object ARSettings {
     fun hasOwnerHandProfiles(context: Context): Boolean =
         ownerHandProfile(context, "Left") != null ||
             ownerHandProfile(context, "Right") != null
+
+    fun isPanelHeadLocked(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_PANEL_HEAD_LOCKED, false)
+
+    fun setPanelHeadLocked(context: Context, locked: Boolean) {
+        prefs(context).edit().putBoolean(KEY_PANEL_HEAD_LOCKED, locked).apply()
+    }
 
     fun finishOwnerHandCalibration(context: Context) {
         prefs(context).edit().putBoolean(KEY_OWNER_CALIBRATION, false).apply()

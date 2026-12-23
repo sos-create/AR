@@ -77,7 +77,43 @@ class StereoSceneView(
         style = Paint.Style.FILL
     }
     private val handPalmPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(42, 75, 235, 205)
+        color = Color.argb(52, 89, 222, 197)
+        style = Paint.Style.FILL
+    }
+    private val handContourPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(205, 15, 52, 74)
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val handSkinPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(220, 77, 194, 179)
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val handHighlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(155, 190, 255, 242)
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val handNailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(225, 214, 255, 247)
+        style = Paint.Style.FILL
+    }
+    private val handPalmEdgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(175, 145, 255, 232)
+        style = Paint.Style.STROKE
+        strokeWidth = dp(1.3f)
+    }
+    private val hudTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        textSize = dp(10f)
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    }
+    private val hudBackgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(170, 7, 12, 27)
         style = Paint.Style.FILL
     }
     private val windowClosePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -111,6 +147,8 @@ class StereoSceneView(
     private var panelScale = 1f
     private var panelOffsetX = 0f
     private var panelOffsetY = 0f
+    private var panelAnchorYaw = 0f
+    private var panelAnchorPitch = 0f
 
     private var homePage = 0
     private var homeAppsPage = 0
@@ -205,6 +243,28 @@ class StereoSceneView(
         panelScale = 1f
         panelOffsetX = 0f
         panelOffsetY = 0f
+        panelAnchorYaw = yaw
+        panelAnchorPitch = pitch
+        invalidate()
+    }
+
+    private fun togglePanelLock() {
+        val wasHeadLocked = ARSettings.isPanelHeadLocked(context)
+        if (!wasHeadLocked) {
+            panelAnchorYaw = yaw
+            panelAnchorPitch = pitch
+        }
+        ARSettings.setPanelHeadLocked(context, !wasHeadLocked)
+        invalidate()
+    }
+
+    private fun togglePassthrough() {
+        val next = if (ARSettings.backgroundMode(context) == BackgroundMode.CAMERA) {
+            BackgroundMode.STARS
+        } else {
+            BackgroundMode.CAMERA
+        }
+        ARSettings.setBackgroundMode(context, next)
         invalidate()
     }
 
@@ -319,10 +379,17 @@ class StereoSceneView(
         val eye = eyeRect(true)
         when (panelGrabMode) {
             PanelGrabMode.MOVE -> {
-                panelOffsetX += (x - panelGrabLastX) * eye.width()
-                panelOffsetY += (y - panelGrabLastY) * eye.height()
-                panelOffsetX = panelOffsetX.coerceIn(-width * 0.55f, width * 0.55f)
-                panelOffsetY = panelOffsetY.coerceIn(-height * 0.55f, height * 0.55f)
+                if (ARSettings.isPanelHeadLocked(context)) {
+                    panelAnchorYaw = yaw
+                    panelAnchorPitch = pitch
+                    ARSettings.setPanelHeadLocked(context, false)
+                }
+                panelAnchorYaw = SpatialAnchorLogic.shortestAngle(
+                    panelAnchorYaw + (x - panelGrabLastX) * 105f,
+                    0f
+                )
+                panelAnchorPitch = (panelAnchorPitch - (y - panelGrabLastY) * 82f)
+                    .coerceIn(-82f, 82f)
             }
             PanelGrabMode.RESIZE -> {
                 val px = eye.left + eye.width() * x.coerceIn(0f, 1f)
@@ -417,6 +484,7 @@ class StereoSceneView(
         // the environment and by the panel's world-relative position, not by rolling
         // the entire bitmap around the centre of the lens.
         drawEnvironment(canvas, eye, leftEye)
+        drawSpatialHud(canvas, eye)
         drawPanel(canvas, panelRect(eye, leftEye))
         if (quickMenuVisible) drawQuickMenu(canvas, eye)
 
@@ -424,6 +492,37 @@ class StereoSceneView(
         drawPointer(canvas, eye)
         canvas.drawRoundRect(eye, dp(8f), dp(8f), borderPaint)
         canvas.restoreToCount(clipSave)
+    }
+
+    private fun drawSpatialHud(canvas: Canvas, eye: RectF) {
+        val mode = when (ARSettings.backgroundMode(context)) {
+            BackgroundMode.CAMERA -> "PASSTHROUGH"
+            BackgroundMode.DARK -> "DARK"
+            BackgroundMode.STARS -> "SPACE"
+            BackgroundMode.BLUE -> "BLUE"
+            BackgroundMode.IMAGE -> "PHOTO"
+        }
+        val lock = if (ARSettings.isPanelHeadLocked(context)) "HEAD" else "WORLD"
+        val clock = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+            .format(java.util.Date())
+        val label = "AR  ·  $mode  ·  $lock  ·  $clock"
+        val left = eye.left + eye.width() * 0.035f
+        val top = eye.top + eye.height() * 0.045f
+        hudTextPaint.textSize = eye.width() * 0.022f
+        val widthPx = hudTextPaint.measureText(label) + eye.width() * 0.035f
+        val box = RectF(
+            left,
+            top,
+            (left + widthPx).coerceAtMost(eye.right - eye.width() * 0.025f),
+            top + eye.height() * 0.055f
+        )
+        canvas.drawRoundRect(box, dp(7f), dp(7f), hudBackgroundPaint)
+        canvas.drawText(
+            trimText(label, hudTextPaint, box.width() - eye.width() * 0.02f),
+            box.left + eye.width() * 0.017f,
+            box.centerY() + hudTextPaint.textSize * 0.34f,
+            hudTextPaint
+        )
     }
 
     private fun drawEnvironment(canvas: Canvas, eye: RectF, leftEye: Boolean) {
@@ -660,19 +759,52 @@ class StereoSceneView(
         canvas.drawLine(close.right - inset, close.top + inset, close.left + inset, close.bottom - inset, windowCloseGlyphPaint)
 
         textPaint.color = Color.rgb(205, 211, 235)
-        textPaint.textSize = menu.width() * 0.023f
+        textPaint.textSize = menu.width() * 0.021f
         canvas.drawText(
-            "Правая рука: три пальца согнуты, указательный вверх, большой горизонтально — 3 сек.",
+            "Двойное касание — клик · второе удержание 2 сек — захват",
             menu.left + menu.width() * 0.045f,
             menu.top + menu.height() * 0.17f,
             textPaint
         )
-        canvas.drawText(
-            "Двойное касание = клик · второе удержание = зажатая кнопка",
+
+        val strip = RectF(
             menu.left + menu.width() * 0.045f,
-            menu.top + menu.height() * 0.215f,
-            textPaint
+            menu.top + menu.height() * 0.205f,
+            menu.right - menu.width() * 0.045f,
+            menu.top + menu.height() * 0.275f
         )
+        val gap = menu.width() * 0.012f
+        val tileWidth = (strip.width() - gap * 2f) / 3f
+        val tiles = (0..2).map { index ->
+            RectF(
+                strip.left + index * (tileWidth + gap),
+                strip.top,
+                strip.left + index * (tileWidth + gap) + tileWidth,
+                strip.bottom
+            )
+        }
+        val labels = listOf(
+            if (ARSettings.isPanelHeadLocked(context)) "Перед глазами" else "В пространстве",
+            "Сбросить окно",
+            if (ARSettings.backgroundMode(context) == BackgroundMode.CAMERA) "Окружение: камера" else "Окружение: фон"
+        )
+        tiles.forEachIndexed { index, tile ->
+            fillPaint.color = if (index == 0 && !ARSettings.isPanelHeadLocked(context)) {
+                Color.rgb(45, 65, 92)
+            } else {
+                Color.rgb(37, 43, 68)
+            }
+            canvas.drawRoundRect(tile, dp(6f), dp(6f), fillPaint)
+            textPaint.textSize = menu.width() * 0.020f
+            textPaint.color = Color.WHITE
+            val label = trimText(labels[index], textPaint, tile.width() * 0.90f)
+            canvas.drawText(
+                label,
+                tile.centerX() - textPaint.measureText(label) / 2f,
+                tile.centerY() + textPaint.textSize * 0.34f,
+                textPaint
+            )
+        }
 
         val totalPages = ((installedApps.size + 5) / 6).coerceAtLeast(1)
         val firstIndex = quickAppsPage * 6
@@ -680,12 +812,12 @@ class StereoSceneView(
             val column = index % 2
             val row = index / 2
             val left = menu.left + menu.width() * (0.045f + column * 0.475f)
-            val top = menu.top + menu.height() * (0.265f + row * 0.185f)
+            val top = menu.top + menu.height() * (0.295f + row * 0.17f)
             val tile = RectF(
                 left,
                 top,
                 left + menu.width() * 0.43f,
-                top + menu.height() * 0.155f
+                top + menu.height() * 0.145f
             )
             fillPaint.color = Color.rgb(37, 43, 68)
             canvas.drawRoundRect(tile, dp(7f), dp(7f), fillPaint)
@@ -902,17 +1034,20 @@ class StereoSceneView(
     private fun panelRect(eye: RectF, leftEye: Boolean): RectF {
         val panelWidth = eye.width() * 0.90f * panelScale
         val panelHeight = panelWidth * 9f / 16f
-        // The panel is fixed in the virtual world: when the head turns, it moves
-        // out of the centre of view instead of remaining glued to the face.
-        val yawRadians = Math.toRadians(yaw.coerceIn(-78f, 78f).toDouble())
-        val pitchRadians = Math.toRadians(pitch.coerceIn(-68f, 68f).toDouble())
-        val headShiftX = (-kotlin.math.tan(yawRadians).toFloat() * eye.width() * 0.50f)
-            .coerceIn(-eye.width() * 1.5f, eye.width() * 1.5f)
-        val headShiftY = (kotlin.math.tan(pitchRadians).toFloat() * eye.height() * 0.50f)
-            .coerceIn(-eye.height() * 1.1f, eye.height() * 1.1f)
+        val headLocked = ARSettings.isPanelHeadLocked(context)
+        val anchorYaw = if (headLocked) yaw else panelAnchorYaw
+        val anchorPitch = if (headLocked) pitch else panelAnchorPitch
+        val projection = SpatialAnchorLogic.project(
+            anchorYaw = anchorYaw,
+            headYaw = yaw,
+            anchorPitch = anchorPitch,
+            headPitch = pitch,
+            width = eye.width(),
+            height = eye.height()
+        )
         val stereoShift = if (leftEye) -dp(1f) else dp(1f)
-        val centerX = eye.centerX() + panelOffsetX + headShiftX + stereoShift
-        val centerY = eye.centerY() + panelOffsetY + headShiftY
+        val centerX = eye.left + projection.x + panelOffsetX + stereoShift
+        val centerY = eye.top + projection.y + panelOffsetY
         return RectF(
             centerX - panelWidth / 2f,
             centerY - panelHeight / 2f,
@@ -924,53 +1059,75 @@ class StereoSceneView(
     private fun drawHandSkeleton(canvas: Canvas, eye: RectF) {
         if (detectedHandCount == 0) return
 
-        // Anatomical palm mesh plus softly glowing finger bones. Each joint has a
-        // small filled core and a translucent halo so the tracked hand reads clearly
-        // in both lenses without obscuring the camera image.
-        val chains = arrayOf(
+        val fingerChains = arrayOf(
             intArrayOf(0, 1, 2, 3, 4),
-            intArrayOf(0, 5, 6, 7, 8),
-            intArrayOf(5, 9, 13, 17),
-            intArrayOf(0, 17, 18, 19, 20),
             intArrayOf(5, 6, 7, 8),
             intArrayOf(9, 10, 11, 12),
             intArrayOf(13, 14, 15, 16),
             intArrayOf(17, 18, 19, 20)
         )
         val palmOutline = intArrayOf(0, 5, 9, 13, 17)
+        val fingerWidths = floatArrayOf(7.4f, 6.7f, 7.0f, 6.0f, 5.2f)
 
         detectedLandmarks.take(2).forEach { hand ->
             if (hand.size < 21) return@forEach
             val points = hand.map { point ->
                 eye.left + point.x * eye.width() to eye.top + point.y * eye.height()
             }
-            val validPalm = palmOutline.all { hand[it].x in 0f..1f && hand[it].y in 0f..1f }
-            if (validPalm) {
-                val path = android.graphics.Path().apply {
-                    moveTo(points[palmOutline[0]].first, points[palmOutline[0]].second)
-                    for (i in 1 until palmOutline.size) {
-                        lineTo(points[palmOutline[i]].first, points[palmOutline[i]].second)
-                    }
-                    close()
-                }
-                canvas.drawPath(path, handPalmPaint)
+            if (palmOutline.any { hand[it].x !in 0f..1f || hand[it].y !in 0f..1f }) {
+                return@forEach
             }
 
-            chains.forEach { chain ->
-                for (i in 0 until chain.size - 1) {
-                    val aIndex = chain[i]
-                    val bIndex = chain[i + 1]
+            val palmPath = android.graphics.Path().apply {
+                moveTo(points[0].first, points[0].second)
+                quadTo(points[1].first, points[1].second, points[5].first, points[5].second)
+                quadTo(points[7].first, points[7].second, points[9].first, points[9].second)
+                quadTo(points[11].first, points[11].second, points[13].first, points[13].second)
+                quadTo(points[15].first, points[15].second, points[17].first, points[17].second)
+                quadTo(points[18].first, points[18].second, points[0].first, points[0].second)
+                close()
+            }
+            handPalmPaint.shader = android.graphics.LinearGradient(
+                points[5].first, points[5].second,
+                points[17].first, points[0].second,
+                Color.argb(205, 45, 136, 145),
+                Color.argb(220, 93, 222, 189),
+                android.graphics.Shader.TileMode.CLAMP
+            )
+            canvas.drawPath(palmPath, handPalmPaint)
+            handPalmPaint.shader = null
+            canvas.drawPath(palmPath, handPalmEdgePaint)
+
+            fingerChains.forEachIndexed { fingerIndex, chain ->
+                for (segment in 0 until chain.size - 1) {
+                    val aIndex = chain[segment]
+                    val bIndex = chain[segment + 1]
                     val a = hand[aIndex]
                     val b = hand[bIndex]
                     if (a.x !in 0f..1f || a.y !in 0f..1f ||
-                        b.x !in 0f..1f || b.y !in 0f..1f) continue
+                        b.x !in 0f..1f || b.y !in 0f..1f
+                    ) continue
+
                     val ax = points[aIndex].first
                     val ay = points[aIndex].second
                     val bx = points[bIndex].first
                     val by = points[bIndex].second
-                    handGlowPaint.strokeWidth = dp(if (aIndex == 0) 7f else 5f)
-                    canvas.drawLine(ax, ay, bx, by, handGlowPaint)
-                    handLinePaint.strokeWidth = dp(if (aIndex == 0) 2.8f else 2.2f)
+                    val depth = (1f - (a.z + b.z) * 0.35f).coerceIn(0.82f, 1.18f)
+                    val taper = 1f - segment * 0.12f
+                    val baseWidth = dp(fingerWidths[fingerIndex] * depth * taper)
+
+                    handContourPaint.strokeWidth = baseWidth + dp(3f)
+                    canvas.drawLine(ax, ay, bx, by, handContourPaint)
+                    handSkinPaint.strokeWidth = baseWidth
+                    canvas.drawLine(ax, ay, bx, by, handSkinPaint)
+                    handHighlightPaint.strokeWidth = (baseWidth * 0.22f).coerceAtLeast(dp(1f))
+                    canvas.drawLine(
+                        ax - dp(0.8f), ay - dp(0.8f),
+                        bx - dp(0.8f), by - dp(0.8f),
+                        handHighlightPaint
+                    )
+                    handLinePaint.strokeWidth = dp(0.75f)
+                    handLinePaint.color = Color.argb(110, 220, 255, 248)
                     canvas.drawLine(ax, ay, bx, by, handLinePaint)
                 }
             }
@@ -978,13 +1135,34 @@ class StereoSceneView(
             hand.forEachIndexed { index, point ->
                 if (point.x !in 0f..1f || point.y !in 0f..1f) return@forEachIndexed
                 val (x, y) = points[index]
-                val radius = when (index) {
-                    4, 8, 12, 16, 20 -> dp(4.0f)
-                    0, 5, 9, 13, 17 -> dp(3.3f)
-                    else -> dp(2.5f)
+                val isTip = index in intArrayOf(4, 8, 12, 16, 20)
+                val depth = (1f - point.z * 0.55f).coerceIn(0.82f, 1.18f)
+                val radius = dp(
+                    (when {
+                        isTip -> 3.8f
+                        index == 0 -> 5.3f
+                        index in intArrayOf(5, 9, 13, 17) -> 4.0f
+                        else -> 3.0f
+                    }) * depth
+                )
+                handContourPaint.style = Paint.Style.FILL
+                canvas.drawCircle(x, y + dp(1f), radius * 1.7f, handContourPaint)
+                handSkinPaint.style = Paint.Style.FILL
+                canvas.drawCircle(x, y, radius * 1.25f, handSkinPaint)
+                handHighlightPaint.style = Paint.Style.FILL
+                canvas.drawCircle(x - radius * 0.18f, y - radius * 0.25f, radius * 0.72f, handHighlightPaint)
+                if (isTip) {
+                    canvas.drawOval(
+                        RectF(
+                            x - radius * 0.42f, y - radius * 0.75f,
+                            x + radius * 0.42f, y + radius * 0.18f
+                        ),
+                        handNailPaint
+                    )
                 }
-                canvas.drawCircle(x, y, radius * 2.0f, handHaloPaint)
-                canvas.drawCircle(x, y, radius, if (index in intArrayOf(4, 8, 12, 16, 20)) handTipPaint else handJointPaint)
+                handContourPaint.style = Paint.Style.STROKE
+                handSkinPaint.style = Paint.Style.STROKE
+                handHighlightPaint.style = Paint.Style.STROKE
             }
         }
     }
@@ -1064,9 +1242,18 @@ class StereoSceneView(
             return
         }
 
-        if (ny in 0.25f..0.76f) {
+        if (ny in 0.195f..0.285f) {
+            when {
+                nx < 0.37f -> togglePanelLock()
+                nx < 0.68f -> resetPanel()
+                else -> togglePassthrough()
+            }
+            return
+        }
+
+        if (ny in 0.285f..0.82f) {
             val column = if (nx < 0.50f) 0 else 1
-            val row = ((ny - 0.265f) / 0.185f).toInt().coerceIn(0, 2)
+            val row = ((ny - 0.295f) / 0.17f).toInt().coerceIn(0, 2)
             val index = quickAppsPage * 6 + row * 2 + column
             val selected = installedApps.getOrNull(index)
             if (selected != null) {
@@ -1077,7 +1264,7 @@ class StereoSceneView(
             return
         }
 
-        if (ny >= 0.80f) {
+        if (ny >= 0.84f) {
             val totalPages = ((installedApps.size + 5) / 6).coerceAtLeast(1)
             when {
                 nx < 0.30f -> quickAppsPage = (quickAppsPage - 1).coerceAtLeast(0)
@@ -1249,6 +1436,18 @@ class StereoSceneView(
                         panelScale = (panelScale * ratio).coerceIn(0.58f, 1.65f)
                     }
                     previousTouchDistance = distance
+                } else if (sceneKind == SceneKind.SPACE) {
+                    if (ARSettings.isPanelHeadLocked(context)) {
+                        panelAnchorYaw = yaw
+                        panelAnchorPitch = pitch
+                        ARSettings.setPanelHeadLocked(context, false)
+                    }
+                    panelAnchorYaw = SpatialAnchorLogic.shortestAngle(
+                        panelAnchorYaw + (event.x - lastTouchX) / width.coerceAtLeast(1) * 105f,
+                        0f
+                    )
+                    panelAnchorPitch = (panelAnchorPitch - (event.y - lastTouchY) / height.coerceAtLeast(1) * 82f)
+                        .coerceIn(-82f, 82f)
                 } else {
                     panelOffsetX += event.x - lastTouchX
                     panelOffsetY += event.y - lastTouchY

@@ -28,9 +28,12 @@ object HandPoseClassifier {
         val littleUp = little == true
         val allCurled = fingers.all { it == false }
 
+        val indexPointsUp = points[8].y < points[6].y - 0.035f
+        val middlePointsUp = points[12].y < points[10].y - 0.035f
+
         if (allCurled && isThumbPointingUp(points)) return "Thumb_Up"
-        if (indexUp && middleUp && !ringUp && !littleUp) return "Victory"
-        if (indexUp && !middleUp && !ringUp && !littleUp) return "Pointing_Up"
+        if (indexUp && middleUp && indexPointsUp && middlePointsUp && !ringUp && !littleUp) return "Victory"
+        if (indexUp && indexPointsUp && !middleUp && !ringUp && !littleUp) return "Pointing_Up"
         if (allCurled) return "Closed_Fist"
         if (fingers.all { it == true }) return "Open_Palm"
 
