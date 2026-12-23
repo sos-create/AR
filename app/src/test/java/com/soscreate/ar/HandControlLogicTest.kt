@@ -23,9 +23,9 @@ class HandControlLogicTest {
         controller.update(true, true, 0L)
         controller.update(false, true, 90L)
         controller.update(true, true, 160L)
-        assertEquals(PinchButtonController.Signal.DOWN, controller.update(true, true, 345L))
+        assertEquals(PinchButtonController.Signal.DOWN, controller.update(true, true, 430L))
         assertTrue(controller.isHeld)
-        assertEquals(PinchButtonController.Signal.UP, controller.update(false, true, 380L))
+        assertEquals(PinchButtonController.Signal.UP, controller.update(false, true, 460L))
         assertFalse(controller.isHeld)
     }
 
@@ -35,9 +35,9 @@ class HandControlLogicTest {
         controller.update(true, true, 0L)
         controller.update(false, true, 70L)
         controller.update(true, true, 100L)
-        controller.update(true, true, 290L)
+        controller.update(true, true, 430L)
         assertTrue(controller.isHeld)
-        assertEquals(PinchButtonController.Signal.UP, controller.update(false, false, 310L))
+        assertEquals(PinchButtonController.Signal.UP, controller.update(false, false, 450L))
         assertFalse(controller.isHeld)
     }
 
