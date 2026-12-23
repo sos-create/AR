@@ -18,6 +18,8 @@ object ARSettings {
     private const val KEY_OWNER_RIGHT = "owner_hand_right"
     private const val KEY_OWNER_CALIBRATION = "owner_hand_calibration_requested"
     private const val KEY_PANEL_HEAD_LOCKED = "panel_head_locked"
+    private const val KEY_AIM_YAW_OFFSET = "aim_yaw_offset"
+    private const val KEY_AIM_PITCH_OFFSET = "aim_pitch_offset"
 
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -58,6 +60,21 @@ object ARSettings {
 
     fun setCropY(context: Context, value: Float) {
         prefs(context).edit().putFloat(KEY_CROP_Y, value.coerceIn(0f, 1f)).apply()
+    }
+
+    /** Fine adjustment from the rear camera's sight line to the headset's optical centre. */
+    fun aimYawOffset(context: Context): Float =
+        prefs(context).getFloat(KEY_AIM_YAW_OFFSET, 0f).coerceIn(-12f, 12f)
+
+    fun setAimYawOffset(context: Context, value: Float) {
+        prefs(context).edit().putFloat(KEY_AIM_YAW_OFFSET, value.coerceIn(-12f, 12f)).apply()
+    }
+
+    fun aimPitchOffset(context: Context): Float =
+        prefs(context).getFloat(KEY_AIM_PITCH_OFFSET, 0f).coerceIn(-12f, 12f)
+
+    fun setAimPitchOffset(context: Context, value: Float) {
+        prefs(context).edit().putFloat(KEY_AIM_PITCH_OFFSET, value.coerceIn(-12f, 12f)).apply()
     }
 
     fun backgroundUri(context: Context): String? =

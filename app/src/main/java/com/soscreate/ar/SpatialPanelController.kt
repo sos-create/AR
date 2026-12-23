@@ -54,6 +54,7 @@ object SpatialPanelController {
     @Volatile private var host: IVrPanelHost? = null
     private var serviceBound = false
     private var listenersRegistered = false
+    @Volatile private var focusedDisplayId: Int? = null
     private var pendingOpen: PendingOpen? = null
     private var pendingReady: (() -> Unit)? = null
     private var pendingError: ((String) -> Unit)? = null
@@ -299,9 +300,15 @@ object SpatialPanelController {
                     pending.onStatus("Не удалось открыть приложение в VR: $launchError")
                 }
             } else {
+                val focusError = runCatching { remote.focusDisplay(displayId) }
+                    .getOrElse { "${it.javaClass.simpleName}: ${it.message}" }
+                focusedDisplayId = displayId
                 main.post {
                     publish()
-                    pending.onStatus("Окно «${pending.title}» открыто в VR-пространстве")
+                    pending.onStatus(
+                        if (focusError.isBlank()) "Окно «${pending.title}» открыто в VR-пространстве"
+                        else "Окно открыто, но Android не подтвердил фокус виртуального экрана: $focusError"
+                    )
                 }
             }
         }
@@ -342,9 +349,29 @@ object SpatialPanelController {
         publish()
     }
 
+    fun focusDisplay(displayId: Int, onResult: ((String?) -> Unit)? = null) {
+        val remote = host
+        if (remote == null) {
+            onResult?.invoke("Служба виртуальных экранов недоступна")
+            return
+        }
+        io.execute {
+            val result = runCatching { remote.focusDisplay(displayId) }
+                .getOrElse { "${it.javaClass.simpleName}: ${it.message}" }
+            if (result.isBlank()) focusedDisplayId = displayId
+            main.post { onResult?.invoke(result.takeIf { it.isNotBlank() }) }
+        }
+    }
+
+    fun focusedDisplay(): Int? = focusedDisplayId
+
     fun injectTouch(displayId: Int, action: Int, normalizedX: Float, normalizedY: Float) {
         val remote = host ?: return
         io.execute {
+            if (action == MotionEvent.ACTION_DOWN && focusedDisplayId != displayId) {
+                val focusError = runCatching { remote.focusDisplay(displayId) }.getOrNull()
+                if (focusError.isNullOrBlank()) focusedDisplayId = displayId
+            }
             val now = SystemClock.uptimeMillis()
             val downTime = if (action == MotionEvent.ACTION_DOWN) now.also { touchDownTimes[displayId] = it }
                 else touchDownTimes[displayId] ?: now
@@ -361,19 +388,48 @@ object SpatialPanelController {
     }
 
     fun tap(displayId: Int, normalizedX: Float, normalizedY: Float) {
-        injectTouch(displayId, MotionEvent.ACTION_DOWN, normalizedX, normalizedY)
+        val remote = host ?: return
         io.execute {
-            val remote = host ?: return@execute
-            val downTime = touchDownTimes[displayId] ?: SystemClock.uptimeMillis()
+            val focusError = if (focusedDisplayId != displayId) {
+                runCatching { remote.focusDisplay(displayId) }.getOrNull()
+            } else null
+            if (focusError.isNullOrBlank()) focusedDisplayId = displayId
+            val downTime = SystemClock.uptimeMillis()
+            val x = normalizedX.coerceIn(0f, 1f) * (PANEL_WIDTH - 1)
+            val y = normalizedY.coerceIn(0f, 1f) * (PANEL_HEIGHT - 1)
             runCatching {
-                remote.injectTouch(
-                    displayId, MotionEvent.ACTION_UP,
-                    normalizedX.coerceIn(0f, 1f) * (PANEL_WIDTH - 1),
-                    normalizedY.coerceIn(0f, 1f) * (PANEL_HEIGHT - 1),
-                    downTime
-                )
+                remote.injectTouch(displayId, MotionEvent.ACTION_DOWN, x, y, downTime)
+                remote.injectTouch(displayId, MotionEvent.ACTION_UP, x, y, downTime)
             }
-            touchDownTimes.remove(displayId)
+        }
+    }
+
+    fun sendText(displayId: Int, text: String) {
+        if (text.isEmpty()) return
+        val remote = host ?: return
+        io.execute {
+            if (focusedDisplayId != displayId) {
+                val error = runCatching { remote.focusDisplay(displayId) }.getOrNull()
+                if (!error.isNullOrBlank()) return@execute
+                focusedDisplayId = displayId
+            }
+            runCatching { remote.injectText(displayId, text) }
+        }
+    }
+
+    fun sendKey(displayId: Int, keyCode: Int, metaState: Int = 0) {
+        val remote = host ?: return
+        io.execute {
+            if (focusedDisplayId != displayId) {
+                val error = runCatching { remote.focusDisplay(displayId) }.getOrNull()
+                if (!error.isNullOrBlank()) return@execute
+                focusedDisplayId = displayId
+            }
+            val downTime = SystemClock.uptimeMillis()
+            runCatching {
+                remote.injectKey(displayId, MotionEvent.ACTION_DOWN, keyCode, metaState, 0, downTime)
+                remote.injectKey(displayId, MotionEvent.ACTION_UP, keyCode, metaState, 0, downTime)
+            }
         }
     }
 
@@ -381,7 +437,14 @@ object SpatialPanelController {
         val runtime = synchronized(panels) { panels.remove(displayId) } ?: return
         touchDownTimes.remove(displayId)
         runtime.reader.setOnImageAvailableListener(null, null)
-        io.execute { runCatching { host?.releaseDisplay(displayId) } }
+        io.execute {
+            runCatching { host?.releaseDisplay(displayId) }
+            if (focusedDisplayId == displayId) {
+                val next = synchronized(panels) { panels.keys.lastOrNull() }
+                focusedDisplayId = next
+                if (next != null) runCatching { host?.focusDisplay(next) }
+            }
+        }
         runCatching { runtime.reader.close() }
         runtime.window.bitmap?.let { if (!it.isRecycled) it.recycle() }
         runtime.window.bitmap = null

@@ -7,8 +7,8 @@ import java.util.ArrayDeque
 /** Pure gesture/cursor math; kept JVM-testable and independent of Android/MediaPipe. */
 object HandGestureLogic {
     const val CAMERA_CROP_SCALE = 0.82f
-    const val PINCH_ENTER_RATIO = 0.30f
-    const val PINCH_EXIT_RATIO = 0.46f
+    const val PINCH_ENTER_RATIO = 0.36f
+    const val PINCH_EXIT_RATIO = 0.49f
     const val MIN_GESTURE_CONFIDENCE = 0.62f
 
     fun mapToVisibleCrop(
@@ -115,5 +115,68 @@ class GestureStabilizer(
         history.clear()
         stable = ""
         return stable
+    }
+}
+
+
+/** Median smoothing plus hysteresis for thumb/index contact, tolerant of one noisy landmark frame. */
+class PinchRatioFilter(
+    private val enterRatio: Float = HandGestureLogic.PINCH_ENTER_RATIO,
+    private val exitRatio: Float = HandGestureLogic.PINCH_EXIT_RATIO,
+    private val strongContactRatio: Float = 0.17f
+) {
+    private val values = ArrayDeque<Float>()
+    private var active = false
+    private var enterFrames = 0
+    private var exitFrames = 0
+
+    fun update(rawRatio: Float?, dragging: Boolean = false): Boolean {
+        if (rawRatio == null || !rawRatio.isFinite() || rawRatio !in 0f..2f) {
+            enterFrames = 0
+            exitFrames++
+            if (exitFrames >= if (dragging) 3 else 2) active = false
+            return active
+        }
+
+        values.addLast(rawRatio)
+        while (values.size > 3) values.removeFirst()
+        val sorted = values.sorted()
+        val ratio = sorted[sorted.size / 2]
+        exitFrames = 0
+
+        if (!active) {
+            if (ratio <= strongContactRatio) {
+                active = true
+                enterFrames = 0
+            } else if (ratio < enterRatio) {
+                enterFrames++
+                if (enterFrames >= 2) {
+                    active = true
+                    enterFrames = 0
+                }
+            } else {
+                enterFrames = 0
+            }
+        } else {
+            val releaseThreshold = if (dragging) exitRatio + 0.12f else exitRatio
+            if (ratio > releaseThreshold) {
+                exitFrames++
+                if (exitFrames >= if (dragging) 3 else 2) {
+                    active = false
+                    exitFrames = 0
+                }
+            } else {
+                exitFrames = 0
+            }
+        }
+        return active
+    }
+
+    fun reset(): Boolean {
+        values.clear()
+        active = false
+        enterFrames = 0
+        exitFrames = 0
+        return false
     }
 }

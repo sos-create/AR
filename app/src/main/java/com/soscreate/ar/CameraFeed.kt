@@ -26,7 +26,9 @@ class CameraFeed(
     private val onFrame: (Bitmap) -> Unit,
     private val onHandInput: (HandInput) -> Unit,
     private val onStatus: (String) -> Unit,
-    private val onGestureStatus: (String) -> Unit
+    private val onGestureStatus: (String) -> Unit,
+    private val headPoseAt: (Long) -> WorldAim? = { null },
+    private val displayRotationOverride: Int? = null
 ) {
     private val displayContext = context
     private val appContext = context.applicationContext
@@ -36,7 +38,7 @@ class CameraFeed(
     private val inferenceExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val inferenceBusy = AtomicBoolean(false)
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val gestureEngine = HandGestureEngine(appContext, onHandInput, onGestureStatus)
+    private val gestureEngine = HandGestureEngine(appContext, onHandInput, onGestureStatus, headPoseAt)
 
     @Volatile
     private var started = false
@@ -52,10 +54,11 @@ class CameraFeed(
     private var lastFrameErrorTime = 0L
     private var firstFrameReported = false
     private var frameWatchdog: Runnable? = null
+    @Volatile private var cameraClockOffsetMs: Long? = null
 
     @Suppress("DEPRECATION")
     private fun displayRotation(): Int {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        return displayRotationOverride ?: if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             displayContext.display?.rotation ?: Surface.ROTATION_0
         } else {
             (displayContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager)
@@ -93,8 +96,9 @@ class CameraFeed(
 
                                     // Publish the camera frame immediately. A slow or failed
                                     // MediaPipe inference must not freeze the visible background.
+                                    val capturedAtMs = captureTimeMs(image.imageInfo.timestamp)
                                     onFrame(bitmap)
-                                    submitInference(bitmap)
+                                    submitInference(bitmap, capturedAtMs)
 
                                     if (!firstFrameReported) {
                                         firstFrameReported = true
@@ -172,7 +176,24 @@ class CameraFeed(
      * Inference gets its own immutable copy and runs on a separate queue. If an inference
      * is already running, that frame is skipped instead of accumulating latency or RAM use.
      */
-    private fun submitInference(displayBitmap: Bitmap) {
+    private fun captureTimeMs(cameraTimestampNs: Long): Long {
+        val cameraTimeMs = cameraTimestampNs / 1_000_000L
+        val nowNs = SystemClock.elapsedRealtimeNanos()
+        val ageNs = nowNs - cameraTimestampNs
+        // CameraX normally uses the elapsed-realtime clock. Keep a slowly adjusted offset for
+        // OEM cameras with a small clock-domain difference; fall back to receive time on outliers.
+        if (ageNs in 0L..1_000_000_000L) {
+            val measuredOffset = (nowNs / 1_000_000L) - cameraTimeMs
+            val previous = cameraClockOffsetMs
+            cameraClockOffsetMs = if (previous == null) measuredOffset
+                else (previous + (measuredOffset - previous) / 16L)
+            return cameraTimeMs + (cameraClockOffsetMs ?: measuredOffset)
+        }
+        cameraClockOffsetMs = null
+        return SystemClock.elapsedRealtime()
+    }
+
+    private fun submitInference(displayBitmap: Bitmap, capturedAtMs: Long) {
         if (closed || !inferenceBusy.compareAndSet(false, true)) return
 
         val inferenceBitmap = try {
@@ -190,7 +211,7 @@ class CameraFeed(
             inferenceExecutor.execute {
                 try {
                     if (!closed && !inferenceBitmap.isRecycled) {
-                        gestureEngine.process(inferenceBitmap)
+                        gestureEngine.process(inferenceBitmap, capturedAtMs)
                     }
                 } catch (error: Exception) {
                     onGestureStatus("Ошибка обработки руки: " + (error.message ?: "неизвестно"))

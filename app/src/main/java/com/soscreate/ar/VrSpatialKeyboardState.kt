@@ -1,0 +1,13 @@
+package com.soscreate.ar
+
+data class VrSpatialKeyboardState(
+    val displayId: Int,
+    var anchorYaw: Float,
+    var anchorPitch: Float,
+    var distance: Float,
+    var scale: Float,
+    var headLocked: Boolean,
+    var language: String = "ru",
+    var symbols: Boolean = false,
+    var shifted: Boolean = false
+)

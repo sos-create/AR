@@ -24,10 +24,11 @@ import androidx.activity.ComponentActivity
 import androidx.core.content.ContextCompat
 import kotlin.math.min
 
-class ARSpaceActivity : ComponentActivity() {
+class ARSpaceActivity : ComponentActivity(), ARTrackingRuntime.Listener {
 
     companion object {
         const val EXTRA_URL = "ar_space_url"
+        const val EXTRA_APP_PACKAGE = "ar_space_app_package"
         private const val CAMERA_PERMISSION_REQUEST = 702
         private const val PANEL_WIDTH = 1280
         private const val PANEL_HEIGHT = 720
@@ -36,10 +37,7 @@ class ARSpaceActivity : ComponentActivity() {
     private lateinit var root: FrameLayout
     private lateinit var scene: StereoSceneView
     private lateinit var webView: WebView
-    private lateinit var headTracker: HeadPoseTracker
-
     private val handler = Handler(Looper.getMainLooper())
-    private var cameraFeed: CameraFeed? = null
     private var captureRunnable: Runnable? = null
     private var panelBitmap: Bitmap? = null
     private var spatialWindowsListener: ((List<VrSpatialWindow>) -> Unit)? = null
@@ -93,7 +91,7 @@ class ARSpaceActivity : ComponentActivity() {
 
         scene.onExit = { finish() }
         scene.onClosePanel = { finish() }
-        scene.onRecenter = { scene.prepareForHeadRecenter(); headTracker.recenter() }
+        scene.onRecenter = { scene.prepareForHeadRecenter(); ARTrackingRuntime.recenter() }
         scene.onHomeAction = { action ->
             if (action.startsWith("app:")) {
                 launchInstalledApp(action.removePrefix("app:"))
@@ -111,6 +109,13 @@ class ARSpaceActivity : ComponentActivity() {
         scene.onSpatialWindowPoseChanged = { displayId, anchorYaw, anchorPitch, scale, headLocked ->
             SpatialPanelController.updatePose(displayId, anchorYaw, anchorPitch, scale, headLocked)
         }
+        scene.onSpatialKeyboardText = { displayId, value ->
+            when (value) {
+                "__BACKSPACE__" -> SpatialPanelController.sendKey(displayId, KeyEvent.KEYCODE_DEL)
+                "__ENTER__" -> SpatialPanelController.sendKey(displayId, KeyEvent.KEYCODE_ENTER)
+                else -> SpatialPanelController.sendText(displayId, value)
+            }
+        }
         spatialWindowsListener = { windows ->
             if (::scene.isInitialized && !isDestroyed) scene.setSpatialWindows(windows)
         }
@@ -124,9 +129,7 @@ class ARSpaceActivity : ComponentActivity() {
             }
         }
 
-        headTracker = HeadPoseTracker(this) { yaw, pitch, roll ->
-            scene.setHeadPose(yaw, pitch, roll)
-        }
+        ARTrackingRuntime.addListener(this)
 
         val requestedUrl = intent.getStringExtra(EXTRA_URL).orEmpty().trim()
         val url = when {
@@ -137,22 +140,25 @@ class ARSpaceActivity : ComponentActivity() {
         }
 
         webView.loadUrl(url)
+        val initialPackage = intent.getStringExtra(EXTRA_APP_PACKAGE).orEmpty().takeIf { it.isNotBlank() }
         webView.post {
-            if (!isFinishing && !isDestroyed) scheduleSnapshot()
+            if (!isFinishing && !isDestroyed) {
+                scheduleSnapshot()
+                initialPackage?.let { launchInstalledApp(it) }
+            }
         }
     }
 
     override fun onResume() {
         super.onResume()
-        headTracker.start()
         webView.onResume()
-        ensureCamera()
+        ensureHandTracking()
         scheduleSnapshot()
     }
 
     override fun onPause() {
-        cameraFeed?.stop()
-        headTracker.stop()
+        // Camera tracking is owned by HandTrackingForegroundService. Do not stop it here:
+        // virtual-display app windows can take focus while gestures must continue in the scene.
         webView.onPause()
         super.onPause()
     }
@@ -160,8 +166,8 @@ class ARSpaceActivity : ComponentActivity() {
     override fun onDestroy() {
         captureRunnable?.let { handler.removeCallbacks(it) }
         captureRunnable = null
-        cameraFeed?.close()
-        cameraFeed = null
+        ARTrackingRuntime.removeListener(this)
+        ARTrackingRuntime.stop(this)
         webView.stopLoading()
         webView.destroy()
         panelBitmap?.recycle()
@@ -258,33 +264,41 @@ class ARSpaceActivity : ComponentActivity() {
         }
     }
 
-    private fun ensureCamera() {
+    @Suppress("DEPRECATION")
+    private fun ensureHandTracking() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.CAMERA), CAMERA_PERMISSION_REQUEST)
             return
         }
-
-        if (cameraFeed == null) {
-            cameraFeed = CameraFeed(
-                this,
-                this,
-                { bitmap -> scene.setCameraFrame(bitmap) },
-                { input ->
-                    val keyboardConsumed = VrKeyboardService.routeHandInput(input)
-                    scene.post {
-                        scene.onHandInput(
-                            if (keyboardConsumed) input.copy(
-                                buttonSignal = "NONE",
-                                buttonHeld = false
-                            ) else input
-                        )
-                    }
-                },
-                { status -> scene.setCameraStatus(status) },
-                { status -> scene.setGestureStatus(status) }
-            )
+        val rotation = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            display?.rotation ?: android.view.Surface.ROTATION_0
+        } else {
+            (getSystemService(android.content.Context.WINDOW_SERVICE) as android.view.WindowManager)
+                .defaultDisplay.rotation
         }
-        cameraFeed?.start()
+        runCatching { ARTrackingRuntime.start(this, rotation) }
+            .onFailure { scene.setCameraStatus("Не удалось запустить службу отслеживания: ${it.message}") }
+    }
+
+    override fun onTrackingFrame(bitmap: Bitmap) {
+        if (::scene.isInitialized && !isDestroyed) scene.setCameraFrame(bitmap)
+        else if (!bitmap.isRecycled) bitmap.recycle()
+    }
+
+    override fun onTrackingInput(input: HandInput) {
+        if (::scene.isInitialized && !isDestroyed) scene.onHandInput(input)
+    }
+
+    override fun onTrackingPose(yaw: Float, pitch: Float, roll: Float) {
+        if (::scene.isInitialized && !isDestroyed) scene.setHeadPose(yaw, pitch, roll)
+    }
+
+    override fun onTrackingCameraStatus(status: String) {
+        if (::scene.isInitialized && !isDestroyed) scene.setCameraStatus(status)
+    }
+
+    override fun onTrackingGestureStatus(status: String) {
+        if (::scene.isInitialized && !isDestroyed) scene.setGestureStatus(status)
     }
 
     @Deprecated("Deprecated in Android SDK; required for runtime camera permission callback")
@@ -296,7 +310,7 @@ class ARSpaceActivity : ComponentActivity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == CAMERA_PERMISSION_REQUEST) {
             if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
-                ensureCamera()
+                ensureHandTracking()
             } else {
                 scene.setCameraStatus("Нет доступа к камере: жесты отключены")
             }
@@ -317,7 +331,7 @@ class ARSpaceActivity : ComponentActivity() {
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
             scene.prepareForHeadRecenter()
-            headTracker.recenter()
+            ARTrackingRuntime.recenter()
             return true
         }
         if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_BACK) {

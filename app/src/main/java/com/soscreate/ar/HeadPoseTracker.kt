@@ -6,28 +6,27 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.os.Build
+import android.os.SystemClock
 import android.view.Surface
 import android.view.WindowManager
 import kotlin.math.PI
 
-/**
- * Stable 3DoF head pose. Rotation Vector is preferred because it fuses the phone's
- * inertial sensors; the raw gyro is only a fallback and is integrated with a dt cap.
- * Roll is intentionally held at zero in the viewer so a noisy sensor cannot flip the scene.
- */
+/** Stable 3DoF head pose plus a short timestamped history for camera-to-room hand rays. */
 class HeadPoseTracker(
     context: Context,
     private val onPose: (yaw: Float, pitch: Float, roll: Float) -> Unit
 ) : SensorEventListener {
 
+    private data class TimedPose(val timeMs: Long, val yaw: Float, val pitch: Float)
+
     private val displayContext = context
     private val manager = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
     private val rotationVector = manager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
     private val gyroscope = manager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
-
     private val rotationMatrix = FloatArray(9)
     private val displayRotationMatrix = FloatArray(9)
     private val orientation = FloatArray(3)
+    private val poseHistory = ArrayDeque<TimedPose>()
 
     private var initialized = false
     private var baseYaw = 0f
@@ -42,8 +41,7 @@ class HeadPoseTracker(
     private var usingGyroscopeFallback = false
 
     @Suppress("DEPRECATION")
-    private fun displayRotation(): Int =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+    private fun displayRotation(): Int = displayRotationOverride ?: if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             displayContext.display?.rotation ?: Surface.ROTATION_0
         } else {
             (displayContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager)
@@ -57,10 +55,42 @@ class HeadPoseTracker(
         else -> SensorManager.AXIS_X to SensorManager.AXIS_Y
     }
 
+    @Synchronized
+    fun poseAt(captureTimeMs: Long): WorldAim? {
+        if (poseHistory.isEmpty()) return null
+        val first = poseHistory.first()
+        val last = poseHistory.last()
+        if (captureTimeMs <= first.timeMs) {
+            return if (first.timeMs - captureTimeMs <= MAX_HISTORY_EDGE_MS) {
+                WorldAim(first.yaw, first.pitch)
+            } else null
+        }
+        if (captureTimeMs >= last.timeMs) {
+            return if (captureTimeMs - last.timeMs <= MAX_EXTRAPOLATION_MS) {
+                WorldAim(last.yaw, last.pitch)
+            } else null
+        }
+
+        var before = first
+        for (after in poseHistory) {
+            if (after.timeMs >= captureTimeMs) {
+                val span = (after.timeMs - before.timeMs).coerceAtLeast(1L).toFloat()
+                val weight = ((captureTimeMs - before.timeMs).toFloat() / span).coerceIn(0f, 1f)
+                return WorldAim(
+                    normalizeAngle(before.yaw + shortestAngle(after.yaw - before.yaw) * weight),
+                    before.pitch + (after.pitch - before.pitch) * weight
+                )
+            }
+            before = after
+        }
+        return WorldAim(last.yaw, last.pitch)
+    }
+
     fun start() {
         manager.unregisterListener(this)
         initialized = false
         lastTimestamp = 0L
+        synchronized(this) { poseHistory.clear() }
         usingGyroscopeFallback = rotationVector == null
         val primary = rotationVector ?: gyroscope
         val registered = primary?.let {
@@ -72,6 +102,7 @@ class HeadPoseTracker(
             manager.registerListener(this, gyroscope, SensorManager.SENSOR_DELAY_GAME)
         } else if (!registered) {
             onPose(0f, 0f, 0f)
+            addPose(SystemClock.elapsedRealtime())
         }
     }
 
@@ -84,19 +115,15 @@ class HeadPoseTracker(
         baseYaw = filteredYaw
         basePitch = filteredPitch
         initialized = true
-        onPose(0f, 0f, 0f)
+        synchronized(this) { poseHistory.clear() }
+        publishPose(SystemClock.elapsedRealtimeNanos())
     }
 
     override fun onSensorChanged(event: SensorEvent) {
         if (event.sensor.type == Sensor.TYPE_ROTATION_VECTOR) {
             SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
             val (xAxis, yAxis) = displayAxes()
-            SensorManager.remapCoordinateSystem(
-                rotationMatrix,
-                xAxis,
-                yAxis,
-                displayRotationMatrix
-            )
+            SensorManager.remapCoordinateSystem(rotationMatrix, xAxis, yAxis, displayRotationMatrix)
             SensorManager.getOrientation(displayRotationMatrix, orientation)
             updateFiltered(
                 radiansToDegrees(orientation[0]),
@@ -140,7 +167,7 @@ class HeadPoseTracker(
             baseYaw = filteredYaw
             basePitch = filteredPitch
             initialized = true
-            publishPose()
+            publishPose(timestamp)
             return
         }
 
@@ -157,21 +184,31 @@ class HeadPoseTracker(
         )
         filteredPitch += (targetPitch - filteredPitch) * alpha
         filteredRoll += shortestAngle(targetRoll - filteredRoll) * alpha
-        publishPose()
+        publishPose(timestamp)
     }
 
-    private fun publishPose() {
+    private fun publishPose(timestampNs: Long) {
         yaw = normalizeAngle(filteredYaw - baseYaw)
         pitch = (filteredPitch - basePitch).coerceIn(-89f, 89f)
         roll = normalizeAngle(filteredRoll)
-        // Do not rotate the whole canvas by a possibly noisy roll reading. It is the
-        // main cause of the disorienting tilted/flipped image on some phone sensors.
+        addPose(timestampNs / 1_000_000L)
         onPose(yaw, pitch, 0f)
     }
 
-    private fun radiansToDegrees(value: Float): Float =
-        value * 180f / PI.toFloat()
+    @Synchronized
+    private fun addPose(timeMs: Long) {
+        if (poseHistory.lastOrNull()?.timeMs == timeMs) {
+            poseHistory.removeLast()
+        }
+        poseHistory.addLast(TimedPose(timeMs, yaw, pitch))
+        while (poseHistory.size > MAX_HISTORY_SAMPLES ||
+            (poseHistory.isNotEmpty() && timeMs - poseHistory.first().timeMs > MAX_HISTORY_MS)
+        ) {
+            poseHistory.removeFirst()
+        }
+    }
 
+    private fun radiansToDegrees(value: Float): Float = value * 180f / PI.toFloat()
     private fun shortestAngle(value: Float): Float = normalizeAngle(value)
 
     private fun normalizeAngle(value: Float): Float {
@@ -185,5 +222,9 @@ class HeadPoseTracker(
 
     private companion object {
         const val SMOOTHING_SECONDS = 0.115f
+        const val MAX_HISTORY_MS = 850L
+        const val MAX_EXTRAPOLATION_MS = 120L
+        const val MAX_HISTORY_EDGE_MS = 100L
+        const val MAX_HISTORY_SAMPLES = 160
     }
 }

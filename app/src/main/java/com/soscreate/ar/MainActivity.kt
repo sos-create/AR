@@ -104,17 +104,14 @@ class MainActivity : ComponentActivity() {
         addButton("Смешанный режим: камера + виртуальное окно 16:9") {
             askForUrl()
         }
-        addButton("Запустить установленное приложение в системном окне") {
+        addButton("Выбрать Android-приложение и открыть его в VR") {
             showInstalledApps()
         }
 
-        addButton("Включить VR-клавиатуру в настройках Android") {
-            runCatching { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
-        }
-        addButton("Выбрать VR-клавиатуру для всех приложений") {
-            val inputManager = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
-            inputManager.showInputMethodPicker()
-        }
+        addCard(
+            "Клавиатура прямо в VR-пространстве",
+            "Открой окно любого приложения и нажми K в его верхней панели. Клавиатура появится отдельной стереопанелью рядом с приложением, а не на экране телефона. Русская и английская раскладки, цифры, символы, Shift, пробел, Backspace и Enter. Ввод направляется в приложение на его виртуальном дисплее."
+        )
         addButton("Сделать AR Headset главным лаунчером") {
             requestHomeRole()
         }
@@ -212,16 +209,32 @@ class MainActivity : ComponentActivity() {
             " %"
         ) { ARSettings.setCropY(this, it / 100f) }
 
+        addSlider(
+            "Поправка указателя по горизонтали",
+            -120,
+            120,
+            (ARSettings.aimYawOffset(this) * 10f).toInt(),
+            " ×0,1°"
+        ) { ARSettings.setAimYawOffset(this, it / 10f) }
+
+        addSlider(
+            "Поправка указателя по вертикали",
+            -120,
+            120,
+            (ARSettings.aimPitchOffset(this) * 10f).toInt(),
+            " ×0,1°"
+        ) { ARSettings.setAimPitchOffset(this, it / 10f) }
+
         addCard(
-            "VR-клавиатура",
-            "После включения AR Headset Keyboard в настройках Android выбери её через системный переключатель клавиатур. Она работает как обычная системная клавиатура: вводит текст в поля браузера и других приложений. Раскладка продублирована для левой и правой линзы, поддерживает русский и английский языки."
+            "Управление жестами и допуски",
+            "Курсор вычисляется как пространственный луч с учётом положения головы в момент съёмки кадра. Для дрожания применяется адаптивное сглаживание, небольшая мёртвая зона, медианный фильтр и проверка одиночных скачков. Для смены позы учитывается уверенность MediaPipe и согласие нескольких кадров. Наведи руку на виртуальное окно — скелет руки и курсор остаются видимыми поверх него. Если рука выходит из кадра, активное удержание отменяется."
         )
         addCard(
             "Управление",
             "Курсор — кончик указательного пальца. Клик — быстро коснуться большим и указательным пальцами два раза; удержание — второе касание оставить зажатым. В центре окна удержание двигает его, у края — изменяет размер. Потеря руки из кадра отменяет удержание. Быстрое меню приложений: правая рука, мизинец, безымянный и средний согнуты, указательный вверх, большой горизонтально; удерживать 3 секунды. В меню выбирается приложение двойным касанием. Кулак прокручивает страницу, большой палец вверх центрирует взгляд, V-жест выходит из VR."
         )
         val note = TextView(this).apply {
-            text = "Важно: отслеживание головы использует датчики телефона и даёт 3DoF без отслеживания перемещения тела. Сторонние приложения могут открываться отдельными изогнутыми стереопанелями через Shizuku и доверенные виртуальные экраны Android; требуется Android 11+ и активная служба Shizuku. Окна можно закреплять относительно направления головы или пространства, перемещать за верхнюю полосу и менять размер за нижний правый угол. Это программная стереопроекция на экран телефона, а не аппаратный XR-композитор; точность привязки ограничена датчиками телефона."
+            text = "Важно: окна открываются на отдельных виртуальных дисплеях, а их изображение выводится в левую и правую линзы. Требуются Android 11+, Shizuku и разрешение пользователя; для скрытия системной IME от экрана телефона предпочтителен Android 12+. Камера и датчики продолжают работать через foreground-службу, пока открыто VR-пространство. Ориентация головы — 3DoF: это не SLAM и не позиционное 6DoF-отслеживание. На некоторых прошивках отдельные приложения могут блокировать запуск на виртуальных дисплеях."
             textSize = 13f
             setTextColor(Color.rgb(184, 190, 211))
             setPadding(0, dp(8), 0, dp(4))
@@ -348,39 +361,23 @@ class MainActivity : ComponentActivity() {
 
         val labels = apps.map { it.loadLabel(packageManager).toString() }.toTypedArray()
         AlertDialog.Builder(this)
-            .setTitle("Приложения телефона")
+            .setTitle("Открыть приложение в VR-пространстве")
             .setItems(labels) { _, index ->
                 val selectedPackage = apps[index].activityInfo.packageName
-                val launch = packageManager.getLaunchIntentForPackage(selectedPackage)
-                if (launch != null) {
-                    runCatching {
-                        val metrics = resources.displayMetrics
-                        val marginX = (metrics.widthPixels * 0.06f).toInt()
-                        val marginY = (metrics.heightPixels * 0.06f).toInt()
-                        val bounds = Rect(
-                            marginX,
-                            marginY,
-                            metrics.widthPixels - marginX,
-                            metrics.heightPixels - marginY
-                        )
-                        val supportsFreeform = packageManager.hasSystemFeature(
-                            PackageManager.FEATURE_FREEFORM_WINDOW_MANAGEMENT
-                        )
-                        if (supportsFreeform) {
-                            val options = ActivityOptions.makeBasic().setLaunchBounds(bounds)
-                            startActivity(launch, options.toBundle())
-                        } else {
-                            AlertDialog.Builder(this)
-                                .setMessage("Эта прошивка не объявляет поддержку свободных окон Android. Приложение откроется обычным отдельным экраном.")
-                                .setPositiveButton("Открыть") { _, _ -> startActivity(launch) }
-                                .setNegativeButton("Отмена", null)
-                                .show()
-                        }
-                    }.onFailure { runCatching { startActivity(launch) } }
+                if (packageManager.getLaunchIntentForPackage(selectedPackage) == null) {
+                    AlertDialog.Builder(this)
+                        .setMessage("Приложение больше недоступно.")
+                        .setPositiveButton("OK", null)
+                        .show()
+                } else {
+                    startActivity(
+                        Intent(this, ARSpaceActivity::class.java)
+                            .putExtra(ARSpaceActivity.EXTRA_APP_PACKAGE, selectedPackage)
+                    )
                 }
             }
             .setNegativeButton("Закрыть", null)
-            .setMessage("Запрашивается запуск в свободном системном окне. Режим зависит от поддержки окон Android на телефоне; встроить любое стороннее приложение в VR-панель обычное Android-приложение не может.")
+            .setMessage("Откроется AR Space, а выбранное приложение появится отдельной стереопанелью в пространстве. Для сторонних приложений нужен запущенный Shizuku.")
             .show()
     }
 
