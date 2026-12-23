@@ -210,7 +210,9 @@ class ARSpaceActivity : ComponentActivity() {
                 this,
                 { bitmap -> scene.setCameraFrame(bitmap) },
                 { input -> scene.post { scene.onHandInput(input) } },
-                { status -> scene.setCameraStatus(status) }
+                { status -> scene.setCameraStatus(status) },
+                { status -> scene.setGestureStatus(status) }
+                { status -> scene.setGestureStatus(status) }
             )
         }
         cameraFeed?.start()
