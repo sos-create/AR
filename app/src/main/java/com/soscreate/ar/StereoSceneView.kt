@@ -171,11 +171,17 @@ class StereoSceneView(
         invalidate()
     }
 
+    private enum class PanelGrabMode { NONE, MOVE, RESIZE }
+
+    private var panelGrabMode = PanelGrabMode.NONE
+    private var panelGrabLastX = 0f
+    private var panelGrabLastY = 0f
+    private var panelGrabStartRadius = 1f
+    private var panelGrabStartScale = 1f
+
     fun onHandInput(input: HandInput) {
         pointerX = input.x
         pointerY = input.y
-        // Keep the index-tip cursor visible for any detected hand, even while the model
-        // reports "None". This lets the user align the cursor before making a click pose.
         pointerVisible = input.handCount > 0
 
         detectedHandCount = input.handCount
@@ -185,10 +191,16 @@ class StereoSceneView(
         pinchDetected = input.pinch
         twoHandsDetected = input.twoHandSpread != null && input.handCount >= 2
 
+        if (input.handCount == 0) {
+            // A lost owner hand must never leave a virtual mouse button held down.
+            panelGrabMode = PanelGrabMode.NONE
+            wasPinching = false
+        }
+
         if (sceneKind == SceneKind.SPACE && input.twoHandSpread != null) {
             val previous = lastSpread
             if (previous != null && previous > 0.01f) {
-                val ratio = (input.twoHandSpread / previous).coerceIn(0.90f, 1.10f)
+                val ratio = (input.twoHandSpread / previous).coerceIn(0.94f, 1.06f)
                 panelScale = (panelScale * ratio).coerceIn(0.58f, 1.65f)
             }
             lastSpread = input.twoHandSpread
@@ -206,17 +218,15 @@ class StereoSceneView(
             }
         }
 
-        if (sceneKind == SceneKind.SPACE && input.pinch) {
-            if (wasPinching) {
-                panelOffsetX += (input.x - lastHandX) * width * 0.85f
-                panelOffsetY += (input.y - lastHandY) * height * 0.85f
-                panelOffsetX = panelOffsetX.coerceIn(-width * 0.40f, width * 0.40f)
-                panelOffsetY = panelOffsetY.coerceIn(-height * 0.40f, height * 0.40f)
-            }
-            wasPinching = true
-        } else {
-            wasPinching = false
+        when (input.buttonSignal) {
+            "CLICK" -> dispatchPanelTap(input.x, input.y)
+            "DOWN" -> if (sceneKind == SceneKind.SPACE) beginPanelGrab(input.x, input.y)
+            "UP" -> panelGrabMode = PanelGrabMode.NONE
         }
+        if (sceneKind == SceneKind.SPACE && input.buttonHeld) {
+            updatePanelGrab(input.x, input.y)
+        }
+
         lastHandX = input.x
         lastHandY = input.y
 
@@ -230,19 +240,62 @@ class StereoSceneView(
                     }
                 }
                 "Victory" -> onExit?.invoke()
-                "Open_Palm" -> {
-                    // Ignore a palm while the fingers are pinched, and debounce pose jitter.
-                    if (input.handCount == 1 && !input.pinch &&
-                        now - lastActionTime >= 650L
-                    ) {
-                        lastActionTime = now
-                        dispatchPanelTap(input.x, input.y)
-                    }
-                }
             }
             lastGesture = input.gesture
         }
         postInvalidateOnAnimation()
+    }
+
+    private fun beginPanelGrab(x: Float, y: Float) {
+        val eye = eyeRect(true)
+        val px = eye.left + eye.width() * x.coerceIn(0f, 1f)
+        val py = eye.top + eye.height() * y.coerceIn(0f, 1f)
+        val panel = panelRect(eye, true)
+        if (!panel.contains(px, py)) {
+            panelGrabMode = PanelGrabMode.NONE
+            return
+        }
+
+        val localX = (px - panel.left) / panel.width()
+        val localY = (py - panel.top) / panel.height()
+        val nearEdge = localX < 0.18f || localX > 0.82f ||
+            localY < 0.18f || localY > 0.82f
+        panelGrabMode = if (nearEdge) PanelGrabMode.RESIZE else PanelGrabMode.MOVE
+        panelGrabLastX = x
+        panelGrabLastY = y
+        panelGrabStartScale = panelScale
+        panelGrabStartRadius = kotlin.math.hypot(
+            px - panel.centerX(),
+            py - panel.centerY()
+        ).coerceAtLeast(dp(12f))
+    }
+
+    private fun updatePanelGrab(x: Float, y: Float) {
+        val eye = eyeRect(true)
+        when (panelGrabMode) {
+            PanelGrabMode.MOVE -> {
+                panelOffsetX += (x - panelGrabLastX) * eye.width()
+                panelOffsetY += (y - panelGrabLastY) * eye.height()
+                panelOffsetX = panelOffsetX.coerceIn(-width * 0.55f, width * 0.55f)
+                panelOffsetY = panelOffsetY.coerceIn(-height * 0.55f, height * 0.55f)
+            }
+            PanelGrabMode.RESIZE -> {
+                val px = eye.left + eye.width() * x.coerceIn(0f, 1f)
+                val py = eye.top + eye.height() * y.coerceIn(0f, 1f)
+                val panel = panelRect(eye, true)
+                val radius = kotlin.math.hypot(
+                    px - panel.centerX(),
+                    py - panel.centerY()
+                ).coerceAtLeast(dp(8f))
+                val target = (panelGrabStartScale * radius / panelGrabStartRadius)
+                    .coerceIn(0.58f, 1.65f)
+                panelScale += (target - panelScale) * 0.30f
+            }
+            PanelGrabMode.NONE -> Unit
+        }
+        panelGrabLastX = x
+        panelGrabLastY = y
+        invalidate()
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -315,19 +368,11 @@ class StereoSceneView(
         val clipSave = canvas.save()
         canvas.clipRect(eye)
 
-        if (ARSettings.backgroundMode(context) == BackgroundMode.CAMERA) {
-            drawEnvironment(canvas, eye, leftEye)
-        } else {
-            val environmentSave = canvas.save()
-            canvas.rotate(-roll, eye.centerX(), eye.centerY())
-            drawEnvironment(canvas, eye, leftEye)
-            canvas.restoreToCount(environmentSave)
-        }
-
-        val panelSave = canvas.save()
-        canvas.rotate(-roll, eye.centerX(), eye.centerY())
+        // Keep the visual horizon upright. Head pose is represented by looking around
+        // the environment and by the panel's world-relative position, not by rolling
+        // the entire bitmap around the centre of the lens.
+        drawEnvironment(canvas, eye, leftEye)
         drawPanel(canvas, panelRect(eye, leftEye))
-        canvas.restoreToCount(panelSave)
 
         drawHandSkeleton(canvas, eye)
         drawPointer(canvas, eye)
@@ -340,12 +385,15 @@ class StereoSceneView(
             BackgroundMode.CAMERA -> {
                 val frame = cameraFrame
                 if (frame != null && !frame.isRecycled) {
+                    // A single rear camera has no separate left/right optical views.
+                    // Use the identical frame for both lenses instead of a misleading
+                    // horizontal offset that can make real objects appear doubled.
                     drawSquareCrop(
                         canvas,
                         frame,
                         eye,
                         ARSettings.cropY(context),
-                        if (leftEye) -1f else 1f,
+                        0f,
                         0.82f
                     )
                 } else {
@@ -372,11 +420,83 @@ class StereoSceneView(
             BackgroundMode.IMAGE -> {
                 val image = customBackground
                 if (image != null && !image.isRecycled) {
-                    drawSquareCrop(canvas, image, eye, 0.5f, 0f)
+                    drawImmersiveImage(canvas, image, eye)
                 } else {
                     drawGradient(canvas, eye, Color.rgb(25, 30, 48), Color.rgb(8, 10, 18))
                 }
             }
+        }
+    }
+
+    /**
+     * Panoramas with a 2:1 aspect ratio are treated as equirectangular 360x180 images.
+     * Other images use a broad, bounded look-around crop rather than being rotated upside down.
+     */
+    private fun drawImmersiveImage(canvas: Canvas, bitmap: Bitmap, destination: RectF) {
+        val aspect = bitmap.width.toFloat() / bitmap.height.toFloat()
+        if (aspect >= 1.75f) {
+            val sourceWidth = (bitmap.width * 0.25f).toInt().coerceAtLeast(1)
+            val sourceHeight = (bitmap.height * 0.50f).toInt().coerceAtLeast(1)
+            val centerX = (((0.5f + yaw / 360f) % 1f) + 1f) % 1f * bitmap.width
+            val centerY = (0.5f - pitch.coerceIn(-85f, 85f) / 180f) * bitmap.height
+            val left = (centerX - sourceWidth / 2f).toInt()
+            val top = (centerY - sourceHeight / 2f).toInt()
+                .coerceIn(0, (bitmap.height - sourceHeight).coerceAtLeast(0))
+            drawWrappedPanorama(canvas, bitmap, destination, left, top, sourceWidth, sourceHeight)
+        } else {
+            val side = (min(bitmap.width, bitmap.height) * 0.82f).toInt().coerceAtLeast(1)
+            val centreX = (bitmap.width * (0.5f + yaw.coerceIn(-80f, 80f) / 180f * 0.42f))
+                .coerceIn(side / 2f, bitmap.width - side / 2f)
+            val centreY = (bitmap.height * (0.5f - pitch.coerceIn(-80f, 80f) / 180f * 0.42f))
+                .coerceIn(side / 2f, bitmap.height - side / 2f)
+            val source = Rect(
+                (centreX - side / 2f).toInt(),
+                (centreY - side / 2f).toInt(),
+                (centreX + side / 2f).toInt().coerceAtMost(bitmap.width),
+                (centreY + side / 2f).toInt().coerceAtMost(bitmap.height)
+            )
+            canvas.drawBitmap(bitmap, source, destination, bitmapPaint)
+        }
+    }
+
+    private fun drawWrappedPanorama(
+        canvas: Canvas,
+        bitmap: Bitmap,
+        destination: RectF,
+        rawLeft: Int,
+        top: Int,
+        sourceWidth: Int,
+        sourceHeight: Int
+    ) {
+        val widthPx = bitmap.width
+        val normalizedLeft = ((rawLeft % widthPx) + widthPx) % widthPx
+        val firstWidth = min(sourceWidth, widthPx - normalizedLeft)
+        val secondWidth = sourceWidth - firstWidth
+        val firstDestinationWidth = destination.width() * firstWidth / sourceWidth
+
+        val firstSource = Rect(
+            normalizedLeft,
+            top,
+            normalizedLeft + firstWidth,
+            top + sourceHeight
+        )
+        val firstDestination = RectF(
+            destination.left,
+            destination.top,
+            destination.left + firstDestinationWidth,
+            destination.bottom
+        )
+        canvas.drawBitmap(bitmap, firstSource, firstDestination, bitmapPaint)
+
+        if (secondWidth > 0) {
+            val secondSource = Rect(0, top, secondWidth, top + sourceHeight)
+            val secondDestination = RectF(
+                firstDestination.right,
+                destination.top,
+                destination.right,
+                destination.bottom
+            )
+            canvas.drawBitmap(bitmap, secondSource, secondDestination, bitmapPaint)
         }
     }
 
@@ -463,13 +583,13 @@ class StereoSceneView(
             drawActionTile(canvas, panel, 0.52f, 0.68f, 0.96f, 0.94f, "Выход", "Вернуться в Android")
             hintPaint.textSize = panel.width() * 0.018f
             canvas.drawText(
-                "Указательный палец — курсор   •   открытая ладонь — выбрать",
+                "Указательный палец — курсор   •   двойное касание — клик",
                 panel.left + panel.width() * 0.06f,
                 panel.bottom - panel.height() * 0.035f,
                 hintPaint
             )
         } else {
-            drawActionTile(canvas, panel, 0.06f, 0.46f, 0.94f, 0.82f, "Открыть браузер", "Жестами можно перемещать и масштабировать окно")
+            drawActionTile(canvas, panel, 0.06f, 0.46f, 0.94f, 0.82f, "Открыть браузер", "Двойное касание — клик · удержание в центре — перемещение · у края — размер")
         }
     }
 
@@ -585,11 +705,17 @@ class StereoSceneView(
     }
 
     private fun panelRect(eye: RectF, leftEye: Boolean): RectF {
-        val panelWidth = eye.width() * 0.94f * panelScale
+        val panelWidth = eye.width() * 0.90f * panelScale
         val panelHeight = panelWidth * 9f / 16f
-        val headShiftX = (-yaw / 35f).coerceIn(-1f, 1f) * eye.width() * 0.20f
-        val headShiftY = (pitch / 35f).coerceIn(-1f, 1f) * eye.height() * 0.16f
-        val stereoShift = if (leftEye) -dp(1.5f) else dp(1.5f)
+        // The panel is fixed in the virtual world: when the head turns, it moves
+        // out of the centre of view instead of remaining glued to the face.
+        val yawRadians = Math.toRadians(yaw.coerceIn(-78f, 78f).toDouble())
+        val pitchRadians = Math.toRadians(pitch.coerceIn(-68f, 68f).toDouble())
+        val headShiftX = (-kotlin.math.tan(yawRadians).toFloat() * eye.width() * 0.50f)
+            .coerceIn(-eye.width() * 1.5f, eye.width() * 1.5f)
+        val headShiftY = (kotlin.math.tan(pitchRadians).toFloat() * eye.height() * 0.50f)
+            .coerceIn(-eye.height() * 1.1f, eye.height() * 1.1f)
+        val stereoShift = if (leftEye) -dp(1f) else dp(1f)
         val centerX = eye.centerX() + panelOffsetX + headShiftX + stereoShift
         val centerY = eye.centerY() + panelOffsetY + headShiftY
         return RectF(
