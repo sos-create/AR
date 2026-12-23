@@ -50,7 +50,7 @@ object HandGestureLogic {
     }
 
     fun describeGesture(name: String): String = when (name) {
-        "Pointing_Up" -> "Указательный вверх · курсор"
+        "Pointing_Up" -> "Указательный вверх · поза распознана"
         "Open_Palm" -> "Открытая ладонь · нажать"
         "Closed_Fist" -> "Кулак · прокрутка"
         "Thumb_Up" -> "Большой палец вверх · центрировать взгляд"
