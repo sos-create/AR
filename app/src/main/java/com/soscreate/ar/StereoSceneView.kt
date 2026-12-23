@@ -255,9 +255,11 @@ class StereoSceneView(
         bitmap: Bitmap,
         destination: RectF,
         verticalPosition: Float,
-        eyeDirection: Float
+        eyeDirection: Float,
+        cropScale: Float = 1f
     ) {
-        val side = min(bitmap.width, bitmap.height)
+        val side = (min(bitmap.width, bitmap.height) * cropScale.coerceIn(0.5f, 1f))
+            .toInt().coerceAtLeast(1)
         val maxX = (bitmap.width - side).coerceAtLeast(0)
         val maxY = (bitmap.height - side).coerceAtLeast(0)
         val baseLeft = maxX / 2f
