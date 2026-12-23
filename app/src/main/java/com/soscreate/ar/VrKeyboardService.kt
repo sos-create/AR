@@ -37,6 +37,12 @@ class VrKeyboardService : InputMethodService() {
             if (!service.inputViewVisible) return false
             return service.keyboardView?.routeHandInput(input) ?: false
         }
+
+        fun commitTextFromSpatialKeyboard(text: String): Boolean =
+            activeService?.commitSpatialText(text) ?: false
+
+        fun sendKeyFromSpatialKeyboard(keyCode: Int): Boolean =
+            activeService?.commitSpatialKey(keyCode) ?: false
     }
 
     private var keyboardView: VrKeyboardView? = null
@@ -49,7 +55,33 @@ class VrKeyboardService : InputMethodService() {
     }
 
     override fun onCreateInputView(): View {
-        return VrKeyboardView(this).also { keyboardView = it }
+        // The visible keyboard is rendered by StereoSceneView as a spatial panel.
+        // This 1 px transparent IME surface keeps a standard InputConnection attached
+        // to the focused virtual-display editor without painting a keyboard on the phone.
+        return View(this).apply {
+            alpha = 0f
+            minimumWidth = 1
+            minimumHeight = 1
+            layoutParams = android.view.ViewGroup.LayoutParams(1, 1)
+        }
+    }
+
+    /** Commit Unicode text to the text field currently focused on the IME's display. */
+    fun commitSpatialText(text: String): Boolean {
+        if (text.isEmpty()) return true
+        return runCatching {
+            currentInputConnection?.commitText(text, 1) == true
+        }.getOrDefault(false)
+    }
+
+    /** Deliver editing keys through the same InputConnection as a normal keyboard. */
+    fun commitSpatialKey(keyCode: Int): Boolean {
+        val connection = currentInputConnection ?: return false
+        return runCatching {
+            val down = KeyEvent(KeyEvent.ACTION_DOWN, keyCode)
+            val up = KeyEvent(KeyEvent.ACTION_UP, keyCode)
+            connection.sendKeyEvent(down) && connection.sendKeyEvent(up)
+        }.getOrDefault(false)
     }
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {

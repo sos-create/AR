@@ -111,9 +111,21 @@ class ARSpaceActivity : ComponentActivity(), ARTrackingRuntime.Listener {
         }
         scene.onSpatialKeyboardText = { displayId, value ->
             when (value) {
-                "__BACKSPACE__" -> SpatialPanelController.sendKey(displayId, KeyEvent.KEYCODE_DEL)
-                "__ENTER__" -> SpatialPanelController.sendKey(displayId, KeyEvent.KEYCODE_ENTER)
-                else -> SpatialPanelController.sendText(displayId, value)
+                "__BACKSPACE__" -> {
+                    if (!VrKeyboardService.sendKeyFromSpatialKeyboard(KeyEvent.KEYCODE_DEL)) {
+                        SpatialPanelController.sendKey(displayId, KeyEvent.KEYCODE_DEL)
+                    }
+                }
+                "__ENTER__" -> {
+                    if (!VrKeyboardService.sendKeyFromSpatialKeyboard(KeyEvent.KEYCODE_ENTER)) {
+                        SpatialPanelController.sendKey(displayId, KeyEvent.KEYCODE_ENTER)
+                    }
+                }
+                else -> {
+                    if (!VrKeyboardService.commitTextFromSpatialKeyboard(value)) {
+                        SpatialPanelController.sendText(displayId, value)
+                    }
+                }
             }
         }
         spatialWindowsListener = { windows ->

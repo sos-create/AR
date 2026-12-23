@@ -206,7 +206,6 @@ class VrPanelHostService : IVrPanelHost.Stub {
         } catch (e: Throwable) {
             "${e.javaClass.simpleName}: ${e.message ?: "системный ввод недоступен"}"
         } finally {
-            if (event is android.view.KeyEvent) event.recycle()
             if (event is MotionEvent) event.recycle()
         }
     }
@@ -243,7 +242,8 @@ class VrPanelHostService : IVrPanelHost.Stub {
                 val method = windowManager.javaClass.methods.firstOrNull {
                     it.name == "setDisplayImePolicy" && it.parameterTypes.size == 2
                 }
-                method?.invoke(windowManager, displayId, IME_POLICY_HIDE)
+                val policy = if (Build.VERSION.SDK_INT >= 33) IME_POLICY_LOCAL else IME_POLICY_HIDE
+                method?.invoke(windowManager, displayId, policy)
             } else {
                 val method = windowManager.javaClass.methods.firstOrNull {
                     it.name == "setShouldShowIme" && it.parameterTypes.size == 2
@@ -274,6 +274,7 @@ class VrPanelHostService : IVrPanelHost.Stub {
         const val FLAG_TOUCH_FEEDBACK_DISABLED = 1 shl 13
         const val FLAG_OWN_FOCUS = 1 shl 14
         const val IME_POLICY_FALLBACK_DISPLAY = 1
+        const val IME_POLICY_LOCAL = 0
         const val IME_POLICY_HIDE = 2
     }
 }

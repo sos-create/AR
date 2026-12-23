@@ -1688,11 +1688,11 @@ class StereoSceneView(
             val hit = findSpatialWindowHit(x, y)
             if (hit != null) {
                 when {
-                    hit.x >= 0.90f && hit.y <= 0.16f -> {
+                    hit.x >= 0.92f && hit.y <= 0.16f -> {
                         if (spatialKeyboard?.displayId == hit.window.displayId) spatialKeyboard = null
                         onSpatialWindowClose?.invoke(hit.window.displayId)
                     }
-                    hit.x >= 0.76f && hit.x < 0.89f && hit.y <= 0.16f -> toggleSpatialKeyboard(hit.window)
+                    hit.x >= 0.84f && hit.x < 0.92f && hit.y <= 0.16f -> toggleSpatialKeyboard(hit.window)
                     hit.x <= 0.15f && hit.y <= 0.16f -> {
                         val lock = !hit.window.headLocked
                         onSpatialWindowPoseChanged?.invoke(

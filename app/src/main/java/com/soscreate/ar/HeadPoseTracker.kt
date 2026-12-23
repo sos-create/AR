@@ -14,7 +14,8 @@ import kotlin.math.PI
 /** Stable 3DoF head pose plus a short timestamped history for camera-to-room hand rays. */
 class HeadPoseTracker(
     context: Context,
-    private val onPose: (yaw: Float, pitch: Float, roll: Float) -> Unit
+    private val onPose: (yaw: Float, pitch: Float, roll: Float) -> Unit,
+    private val displayRotationOverride: Int? = null
 ) : SensorEventListener {
 
     private data class TimedPose(val timeMs: Long, val yaw: Float, val pitch: Float)

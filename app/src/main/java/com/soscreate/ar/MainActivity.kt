@@ -110,8 +110,15 @@ class MainActivity : ComponentActivity() {
 
         addCard(
             "Клавиатура прямо в VR-пространстве",
-            "Открой окно любого приложения и нажми K в его верхней панели. Клавиатура появится отдельной стереопанелью рядом с приложением, а не на экране телефона. Русская и английская раскладки, цифры, символы, Shift, пробел, Backspace и Enter. Ввод направляется в приложение на его виртуальном дисплее."
+            "Открой окно любого приложения и нажми K в его верхней панели. Клавиатура появится отдельной стереопанелью рядом с приложением, а не на экране телефона. Русская и английская раскладки, цифры, символы, Shift, пробел, Backspace и Enter. Для полноценного Unicode-ввода один раз включи AR Headset Keyboard в настройках Android и выбери её. Её служебное окно прозрачное; видимые клавиши рисуются отдельно в VR."
         )
+        addButton("Включить AR Headset Keyboard") {
+            runCatching { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
+        }
+        addButton("Выбрать AR Headset Keyboard") {
+            val inputManager = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+            inputManager.showInputMethodPicker()
+        }
         addButton("Сделать AR Headset главным лаунчером") {
             requestHomeRole()
         }
