@@ -7,9 +7,11 @@ import android.graphics.ImageFormat
 import android.graphics.Matrix
 import android.graphics.Rect
 import android.graphics.YuvImage
+import android.os.Build
 import android.os.SystemClock
 import android.util.Size
 import android.view.Surface
+import android.view.WindowManager
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
@@ -38,6 +40,16 @@ class CameraFeed(
     private var analysis: ImageAnalysis? = null
     private var lastFrameTime = 0L
 
+    @Suppress("DEPRECATION")
+    private fun displayRotation(): Int {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            appContext.display?.rotation ?: Surface.ROTATION_0
+        } else {
+            (appContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager)
+                .defaultDisplay.rotation
+        }
+    }
+
     fun start() {
         if (started) return
         started = true
@@ -51,7 +63,7 @@ class CameraFeed(
 
                 val analyzer = ImageAnalysis.Builder()
                     .setTargetResolution(Size(640, 480))
-                    .setTargetRotation(Surface.ROTATION_0)
+                    .setTargetRotation(displayRotation())
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .build()
 
