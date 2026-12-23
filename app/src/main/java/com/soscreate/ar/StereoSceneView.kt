@@ -85,6 +85,7 @@ class StereoSceneView(
     private var installedApps: List<VrAppItem> = emptyList()
 
     private var cameraStatus = "Ожидание камеры"
+    private var gestureStatus = "Модель жестов ещё не загружена"
     private var detectedHandCount = 0
     private var detectedGesture = ""
     private var gestureConfidence = 0f
@@ -145,6 +146,13 @@ class StereoSceneView(
     fun setCameraStatus(status: String) {
         post {
             cameraStatus = status
+            invalidate()
+        }
+    }
+
+    fun setGestureStatus(status: String) {
+        post {
+            gestureStatus = status
             invalidate()
         }
     }
@@ -284,7 +292,20 @@ class StereoSceneView(
             }
             "рук: $detectedHandCount · $gestureLabel$confidenceLabel"
         }
-        val status = cameraStatus.take(18) + " · " + handLabel +
+        val cameraLabel = when {
+            cameraStatus.contains("Нет доступа", ignoreCase = true) -> "нет доступа к камере"
+            cameraStatus.contains("Не удалось", ignoreCase = true) -> "ошибка камеры"
+            cameraStatus.contains("работает", ignoreCase = true) -> "камера работает"
+            else -> cameraStatus
+        }
+        val modelLabel = when {
+            gestureStatus.contains("Загрузка модели", ignoreCase = true) -> "загрузка модели жестов"
+            gestureStatus.contains("готово", ignoreCase = true) -> "модель жестов готова"
+            gestureStatus.contains("недоступны", ignoreCase = true) -> "жесты недоступны"
+            gestureStatus.contains("Ошибка", ignoreCase = true) -> "ошибка модели жестов"
+            else -> gestureStatus
+        }
+        val status = cameraLabel + " · " + modelLabel + " · " + handLabel +
             if (modeLabel.isNotBlank()) " · $modeLabel" else ""
         val maxTextWidth = (width - dp(24f)).coerceAtLeast(dp(40f))
         val visibleStatus = trimText(status, textPaint, maxTextWidth)
