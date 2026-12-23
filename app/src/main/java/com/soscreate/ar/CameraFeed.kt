@@ -2,11 +2,7 @@ package com.soscreate.ar
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.ImageFormat
 import android.graphics.Matrix
-import android.graphics.Rect
-import android.graphics.YuvImage
 import android.os.Build
 import android.os.SystemClock
 import android.util.Size
@@ -18,7 +14,6 @@ import androidx.camera.core.ImageProxy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
-import java.io.ByteArrayOutputStream
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
@@ -75,8 +70,8 @@ class CameraFeed(
                             lastFrameTime = now
                             val bitmap = image.toBitmap()
                             if (bitmap != null) {
-                                // Process landmarks before publishing the frame so a later UI
-                                // frame can never recycle this bitmap while inference is reading it.
+                                // Run inference before publishing the bitmap; the UI may recycle
+                                // an older frame as soon as the next one is posted.
                                 gestureEngine.process(bitmap)
                                 onFrame(bitmap)
                             }
@@ -118,6 +113,10 @@ class CameraFeed(
         analyzerExecutor.shutdown()
     }
 
+    /**
+     * Convert YUV_420_888 directly into ARGB. The previous JPEG encode/decode path added
+     * needless compression latency to every camera frame and increased memory churn.
+     */
     private fun ImageProxy.toBitmap(): Bitmap? {
         val frameWidth = width
         val frameHeight = height
@@ -126,40 +125,54 @@ class CameraFeed(
         val yPlane = planes[0]
         val uPlane = planes[1]
         val vPlane = planes[2]
+
         val yBuffer = yPlane.buffer.duplicate()
         val uBuffer = uPlane.buffer.duplicate()
         val vBuffer = vPlane.buffer.duplicate()
 
-        val nv21 = ByteArray(frameWidth * frameHeight + frameWidth * frameHeight / 2)
+        val yBase = yBuffer.position()
+        val uBase = uBuffer.position()
+        val vBase = vBuffer.position()
+
+        val yRowStride = yPlane.rowStride
+        val uRowStride = uPlane.rowStride
+        val vRowStride = vPlane.rowStride
+        val yPixelStride = yPlane.pixelStride
+        val uPixelStride = uPlane.pixelStride
+        val vPixelStride = vPlane.pixelStride
+
+        val colors = IntArray(frameWidth * frameHeight)
         var output = 0
 
         for (row in 0 until frameHeight) {
-            val rowStart = row * yPlane.rowStride
+            val yRow = yBase + row * yRowStride
+            val chromaRow = row / 2
+            val uRow = uBase + chromaRow * uRowStride
+            val vRow = vBase + chromaRow * vRowStride
+
             for (column in 0 until frameWidth) {
-                nv21[output++] = yBuffer.get(rowStart + column * yPlane.pixelStride)
+                val y = (yBuffer.get(yRow + column * yPixelStride).toInt() and 0xFF) - 16
+                val chromaColumn = column / 2
+                val u = (uBuffer.get(uRow + chromaColumn * uPixelStride).toInt() and 0xFF) - 128
+                val v = (vBuffer.get(vRow + chromaColumn * vPixelStride).toInt() and 0xFF) - 128
+
+                val luminance = (y.coerceAtLeast(0) * 298)
+                val red = ((luminance + 409 * v + 128) shr 8).coerceIn(0, 255)
+                val green = ((luminance - 100 * u - 208 * v + 128) shr 8).coerceIn(0, 255)
+                val blue = ((luminance + 516 * u + 128) shr 8).coerceIn(0, 255)
+                colors[output++] = (0xFF shl 24) or (red shl 16) or (green shl 8) or blue
             }
         }
 
-        for (row in 0 until frameHeight / 2) {
-            val uRow = row * uPlane.rowStride
-            val vRow = row * vPlane.rowStride
-            for (column in 0 until frameWidth / 2) {
-                nv21[output++] = vBuffer.get(vRow + column * vPlane.pixelStride)
-                nv21[output++] = uBuffer.get(uRow + column * uPlane.pixelStride)
-            }
-        }
+        val bitmap = Bitmap.createBitmap(frameWidth, frameHeight, Bitmap.Config.ARGB_8888)
+        bitmap.setPixels(colors, 0, frameWidth, 0, 0, frameWidth, frameHeight)
 
-        val jpeg = ByteArrayOutputStream()
-        val yuv = YuvImage(nv21, ImageFormat.NV21, frameWidth, frameHeight, null)
-        if (!yuv.compressToJpeg(Rect(0, 0, frameWidth, frameHeight), 76, jpeg)) return null
-
-        val decoded = BitmapFactory.decodeByteArray(jpeg.toByteArray(), 0, jpeg.size()) ?: return null
         val rotation = imageInfo.rotationDegrees
-        if (rotation == 0) return decoded
+        if (rotation == 0) return bitmap
 
         val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
-        val rotated = Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
-        if (rotated !== decoded) decoded.recycle()
+        val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+        if (rotated !== bitmap) bitmap.recycle()
         return rotated
     }
 }
