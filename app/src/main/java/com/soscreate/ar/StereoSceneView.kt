@@ -174,9 +174,9 @@ class StereoSceneView(
     fun onHandInput(input: HandInput) {
         pointerX = input.x
         pointerY = input.y
-        pointerVisible = input.gesture == "Pointing_Up" ||
-            input.gesture == "Open_Palm" ||
-            input.gesture == "Closed_Fist" || input.pinch
+        // Keep the index-tip cursor visible for any detected hand, even while the model
+        // reports "None". This lets the user align the cursor before making a click pose.
+        pointerVisible = input.handCount > 0
 
         detectedHandCount = input.handCount
         detectedGesture = input.gesture
