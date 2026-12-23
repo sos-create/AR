@@ -659,6 +659,21 @@ class StereoSceneView(
         canvas.drawCircle(centerX, centerY, dp(4f), fillPaint)
     }
 
+    private fun dispatchScreenTap(screenX: Float, screenY: Float) {
+        val pointX = screenX.coerceIn(0f, width.toFloat())
+        val pointY = screenY.coerceIn(0f, height.toFloat())
+        val left = eyeRect(true)
+        val right = eyeRect(false)
+        val eye = when {
+            left.contains(pointX, pointY) -> left
+            right.contains(pointX, pointY) -> right
+            else -> return
+        }
+        val localX = ((pointX - eye.left) / eye.width()).coerceIn(0f, 1f)
+        val localY = ((pointY - eye.top) / eye.height()).coerceIn(0f, 1f)
+        dispatchPanelTap(localX, localY)
+    }
+
     private fun dispatchPanelTap(x: Float, y: Float) {
         if (width <= 0 || height <= 0) return
 
@@ -855,7 +870,7 @@ class StereoSceneView(
             }
             MotionEvent.ACTION_UP -> {
                 if (!touchMoved && width > 0 && height > 0) {
-                    dispatchPanelTap(event.x / width.toFloat(), event.y / height.toFloat())
+                    dispatchScreenTap(event.x, event.y)
                 }
                 previousTouchDistance = 0f
                 return true
