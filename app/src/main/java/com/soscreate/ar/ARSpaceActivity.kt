@@ -90,6 +90,12 @@ class ARSpaceActivity : ComponentActivity() {
         scene.onExit = { finish() }
         scene.onRecenter = { headTracker.recenter() }
         scene.onPanelTap = { x, y -> dispatchWebTap(x, y) }
+        scene.onPanelScroll = { verticalDelta ->
+            val scrollPixels = (-verticalDelta * PANEL_HEIGHT * 1.8f).toInt()
+            if (scrollPixels != 0) {
+                webView.evaluateJavascript("window.scrollBy(0, $scrollPixels)", null)
+            }
+        }
 
         headTracker = HeadPoseTracker(this) { yaw, pitch, roll ->
             scene.setHeadPose(yaw, pitch, roll)
