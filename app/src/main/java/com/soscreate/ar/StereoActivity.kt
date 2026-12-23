@@ -32,7 +32,7 @@ class StereoActivity : ComponentActivity() {
 
         scene = StereoSceneView(this, SceneKind.HOME)
         scene.onExit = { exitToAndroidHome() }
-        scene.onRecenter = { headTracker.recenter() }
+        scene.onRecenter = { scene.prepareForHeadRecenter(); headTracker.recenter() }
         scene.onHomeAction = { action -> handleHomeAction(action) }
         scene.setInstalledApps(loadInstalledApps())
         setContentView(scene)
@@ -182,6 +182,7 @@ class StereoActivity : ComponentActivity() {
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+            scene.prepareForHeadRecenter()
             headTracker.recenter()
             return true
         }

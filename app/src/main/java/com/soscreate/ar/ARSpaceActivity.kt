@@ -92,7 +92,7 @@ class ARSpaceActivity : ComponentActivity() {
 
         scene.onExit = { finish() }
         scene.onClosePanel = { finish() }
-        scene.onRecenter = { headTracker.recenter() }
+        scene.onRecenter = { scene.prepareForHeadRecenter(); headTracker.recenter() }
         scene.onHomeAction = { action ->
             if (action.startsWith("app:")) {
                 launchInstalledApp(action.removePrefix("app:"))
@@ -298,6 +298,7 @@ class ARSpaceActivity : ComponentActivity() {
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+            scene.prepareForHeadRecenter()
             headTracker.recenter()
             return true
         }

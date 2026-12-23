@@ -239,6 +239,17 @@ class StereoSceneView(
         postInvalidateOnAnimation()
     }
 
+    /**
+     * Rebase a world-locked panel before the sensor reference is zeroed.
+     * This preserves its angular offset when the user recenters the headset.
+     */
+    fun prepareForHeadRecenter() {
+        if (!ARSettings.isPanelHeadLocked(context)) {
+            panelAnchorYaw = SpatialAnchorLogic.shortestAngle(panelAnchorYaw, yaw)
+            panelAnchorPitch = (panelAnchorPitch - pitch).coerceIn(-82f, 82f)
+        }
+    }
+
     fun resetPanel() {
         panelScale = 1f
         panelOffsetX = 0f
