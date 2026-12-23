@@ -1,9 +1,11 @@
 package com.soscreate.ar
 
 import android.app.AlertDialog
+import android.app.ActivityOptions
 import android.app.role.RoleManager
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -77,14 +79,28 @@ class MainActivity : ComponentActivity() {
         addButton("Запустить VR-режим") {
             startActivity(Intent(this, StereoActivity::class.java))
         }
-        addButton("Открыть AR-пространство 16:9") {
+        addButton("Смешанный режим: камера + виртуальное окно 16:9") {
             askForUrl()
         }
-        addButton("Запустить установленное приложение") {
+        addButton("Запустить установленное приложение в системном окне") {
             showInstalledApps()
         }
         addButton("Сделать AR Headset главным лаунчером") {
             requestHomeRole()
+        }
+        addButton("Калибровать мои руки для управления") {
+            AlertDialog.Builder(this)
+                .setTitle("Калибровка рук владельца")
+                .setMessage("Покажи обе ладони целиком задней камере и держи их в кадре около 3–5 секунд. Приложение сохранит геометрию костей левой и правой руки и будет игнорировать руки, которые не совпадают с профилем. Это фильтр, а не биометрическая защита.")
+                .setPositiveButton("Начать калибровку") { _, _ ->
+                    ARSettings.requestOwnerHandCalibration(this)
+                    startActivity(Intent(this, StereoActivity::class.java))
+                }
+                .setNegativeButton("Отмена", null)
+                .show()
+        }
+        addButton("Выйти из AR Headset / сменить главный лаунчер") {
+            runCatching { startActivity(Intent(Settings.ACTION_HOME_SETTINGS)) }
         }
 
         addCard(
@@ -92,7 +108,7 @@ class MainActivity : ComponentActivity() {
             "Выбери, что будет видно вокруг виртуальной панели. Камера нужна также для распознавания рук."
         )
         val modeNames = listOf(
-            "Камера — видеть реальное окружение",
+            "Смешанный фон: камера + виртуальные окна",
             "Тёмный фон",
             "Звёздное пространство",
             "Синий фон",
@@ -171,7 +187,7 @@ class MainActivity : ComponentActivity() {
             "Жесты: кончик указательного пальца — курсор; Pointing_Up — распознанная поза; открытая ладонь — нажать; кулак — прокрутить страницу в AR-браузере; щипок большим и указательным — переместить окно; две руки — изменить размер окна; большой палец вверх — центрировать взгляд; V-жест — выйти. Камера показывает контур найденной руки и подпись распознанной позы внизу VR-экрана."
         )
         val note = TextView(this).apply {
-            text = "Важно: картинка камеры моноскопическая и дублируется для двух глаз — это не настоящая стереокамера. Гироскоп даёт поворот головы (3DoF), но не отслеживает перемещение тела в комнате. AR-пространство показывает встроенную веб-панель; Android не разрешает произвольно встраивать любое стороннее приложение в чужое окно."
+            text = "Важно: поворот головы — 3DoF, без отслеживания перемещения тела. Панорамная картинка с пропорцией 2:1 поддерживает обзор 360×180°, обычное фото — ограниченное перемещение области просмотра. Камера телефона одна, поэтому реальный фон не имеет настоящей стереоглубины. Встроенное виртуальное окно работает для браузера; сторонние Android-приложения можно попросить открыть в свободном системном окне, но их встраивание в сцену зависит от поддержки Android и прошивки."
             textSize = 13f
             setTextColor(Color.rgb(184, 190, 211))
             setPadding(0, dp(8), 0, dp(4))
@@ -303,11 +319,23 @@ class MainActivity : ComponentActivity() {
                 val selectedPackage = apps[index].activityInfo.packageName
                 val launch = packageManager.getLaunchIntentForPackage(selectedPackage)
                 if (launch != null) {
-                    runCatching { startActivity(launch) }
+                    runCatching {
+                        val metrics = resources.displayMetrics
+                        val marginX = (metrics.widthPixels * 0.06f).toInt()
+                        val marginY = (metrics.heightPixels * 0.06f).toInt()
+                        val bounds = Rect(
+                            marginX,
+                            marginY,
+                            metrics.widthPixels - marginX,
+                            metrics.heightPixels - marginY
+                        )
+                        val options = ActivityOptions.makeBasic().setLaunchBounds(bounds)
+                        startActivity(launch, options.toBundle())
+                    }.onFailure { runCatching { startActivity(launch) } }
                 }
             }
             .setNegativeButton("Закрыть", null)
-            .setMessage("Выбранное приложение запускается обычным способом Android, вне стерео-панели.")
+            .setMessage("Запрашивается запуск в свободном системном окне. Режим зависит от поддержки окон Android на телефоне; встроить любое стороннее приложение в VR-панель обычное Android-приложение не может.")
             .show()
     }
 
