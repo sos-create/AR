@@ -144,7 +144,6 @@ class PinchRatioFilter(
         while (values.size > 3) values.removeFirst()
         val sorted = values.sorted()
         val ratio = sorted[sorted.size / 2]
-        exitFrames = 0
 
         if (!active) {
             if (ratio <= strongContactRatio) {
@@ -163,7 +162,7 @@ class PinchRatioFilter(
             val releaseThreshold = if (dragging) exitRatio + 0.12f else exitRatio
             if (ratio > releaseThreshold) {
                 exitFrames++
-                if (exitFrames >= if (dragging) 4 else 2) {
+                if (exitFrames >= if (dragging) 3 else 2) {
                     active = false
                     exitFrames = 0
                 }
