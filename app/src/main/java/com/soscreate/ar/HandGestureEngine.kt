@@ -65,6 +65,7 @@ class HandGestureEngine(
     private var calibrationActive = ARSettings.isOwnerHandCalibrationRequested(appContext)
     private var calibrationFrames = 0
     private var lastCalibrationStatus = 0L
+    private var lastOwnerMismatchStatus = 0L
     private val calibrationSamples = mutableMapOf<String, MutableList<FloatArray>>()
 
     init {
@@ -220,7 +221,32 @@ class HandGestureEngine(
             }
 
             if (ownerIndices.isEmpty()) {
-                publishNoHands()
+                if (rawHands.isNotEmpty()) {
+                    // Keep the visual tracker alive even when the saved owner profile no
+                    // longer matches this hand pose. Actions remain disabled until calibration
+                    // matches, so another person cannot operate the interface by this fallback.
+                    val now = SystemClock.elapsedRealtime()
+                    if (now - lastOwnerMismatchStatus >= 2_000L) {
+                        lastOwnerMismatchStatus = now
+                        onStatus(
+                            if (ARSettings.hasOwnerHandProfiles(appContext)) {
+                                "Рука обнаружена, но профиль владельца не совпал · повтори калибровку"
+                            } else {
+                                "Рука обнаружена · для управления нужна калибровка владельца"
+                            }
+                        )
+                    }
+                    publishHands(
+                        bitmap = bitmap,
+                        hands = rawHands,
+                        categories = rawCategories,
+                        handedness = handedness,
+                        originalIndices = rawHands.indices.toList(),
+                        allowActions = false
+                    )
+                } else {
+                    publishNoHands()
+                }
                 return
             }
 
