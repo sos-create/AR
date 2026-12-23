@@ -37,9 +37,9 @@ class StereoActivity : ComponentActivity() {
         scene.setInstalledApps(loadInstalledApps())
         setContentView(scene)
 
-        headTracker = HeadPoseTracker(this) { yaw, pitch, roll ->
+        headTracker = HeadPoseTracker(this, onPose = { yaw, pitch, roll ->
             scene.setHeadPose(yaw, pitch, roll)
-        }
+        })
     }
 
     private fun loadInstalledApps(): List<VrAppItem> {
