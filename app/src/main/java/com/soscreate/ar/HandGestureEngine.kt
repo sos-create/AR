@@ -2,6 +2,7 @@ package com.soscreate.ar
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.os.SystemClock
 import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.vision.core.RunningMode
@@ -79,7 +80,7 @@ class HandGestureEngine(
                         .setModelAssetBuffer(directBuffer)
                         .build()
                 )
-                .setRunningMode(RunningMode.IMAGE)
+                .setRunningMode(RunningMode.VIDEO)
                 .setNumHands(2)
                 .setMinHandDetectionConfidence(0.45f)
                 .setMinHandPresenceConfidence(0.45f)
@@ -159,7 +160,7 @@ class HandGestureEngine(
         var mpImage: com.google.mediapipe.framework.image.MPImage? = null
         try {
             mpImage = BitmapImageBuilder(bitmap).build()
-            val result = current.recognize(mpImage)
+            val result = current.recognizeForVideo(mpImage, SystemClock.elapsedRealtime())
             val hands = result.landmarks()
             val categories = result.gestures()
 
