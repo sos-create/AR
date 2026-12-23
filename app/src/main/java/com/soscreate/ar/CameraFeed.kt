@@ -109,8 +109,15 @@ class CameraFeed(
 
     fun close() {
         stop()
-        gestureEngine.close()
-        analyzerExecutor.shutdown()
+        // Close MediaPipe after any currently running analyzer frame has completed.
+        // Closing the native recognizer concurrently with recognize() can crash on some devices.
+        runCatching {
+            analyzerExecutor.execute { gestureEngine.close() }
+            analyzerExecutor.shutdown()
+        }.onFailure {
+            gestureEngine.close()
+            analyzerExecutor.shutdown()
+        }
     }
 
     /**
