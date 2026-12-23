@@ -180,7 +180,12 @@ class HandGestureEngine(
                 return
             }
 
-            val firstHand = hands.first()
+            // Prefer the hand whose gesture classifier is most confident. This keeps the
+            // pointer attached to the same clearly posed hand when both hands are visible.
+            val activeHandIndex = hands.indices.maxByOrNull { index ->
+                categories.getOrNull(index)?.firstOrNull()?.score() ?: 0f
+            } ?: 0
+            val firstHand = hands[activeHandIndex]
             val indexTip = firstHand.getOrNull(8)
             val thumbTip = firstHand.getOrNull(4)
 
@@ -197,7 +202,7 @@ class HandGestureEngine(
                 pinchActive = false
             }
 
-            val firstCategory = categories.getOrNull(0)?.firstOrNull()
+            val firstCategory = categories.getOrNull(activeHandIndex)?.firstOrNull()
             val categoryName = firstCategory?.categoryName().orEmpty()
             val categoryScore = firstCategory?.score() ?: 0f
             val rawGesture = categoryName
@@ -239,7 +244,7 @@ class HandGestureEngine(
                     pinch = pinchActive,
                     twoHandSpread = twoHandSpread,
                     handCount = hands.size.coerceAtMost(2),
-                    confidence = categoryScore.coerceIn(0f, 1f),
+                    confidence = if (rawGesture.isNotBlank()) categoryScore.coerceIn(0f, 1f) else 0f,
                     landmarks = debugLandmarks
                 )
             )
