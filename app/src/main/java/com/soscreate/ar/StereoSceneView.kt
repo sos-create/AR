@@ -167,8 +167,8 @@ class StereoSceneView(
 
         val eyeSize = min(height * 0.92f, width * 0.47f) *
             ARSettings.lensScale(context)
-        val leftCenter = width * 0.25f
-        val rightCenter = width * 0.75f
+        val leftCenter = eyeCenterX(true)
+        val rightCenter = eyeCenterX(false)
         val leftEye = RectF(
             leftCenter - eyeSize / 2f,
             height / 2f - eyeSize / 2f,
@@ -384,9 +384,14 @@ class StereoSceneView(
         }
     }
 
+    private fun eyeCenterX(left: Boolean): Float {
+        val separation = width * ARSettings.lensSpacing(context)
+        return if (left) width / 2f - separation / 2f else width / 2f + separation / 2f
+    }
+
     private fun eyeRect(left: Boolean): RectF {
         val eyeSize = min(height * 0.92f, width * 0.47f) * ARSettings.lensScale(context)
-        val centerX = if (left) width * 0.25f else width * 0.75f
+        val centerX = eyeCenterX(left)
         return RectF(
             centerX - eyeSize / 2f,
             height / 2f - eyeSize / 2f,

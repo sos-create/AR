@@ -141,7 +141,15 @@ class MainActivity : ComponentActivity() {
         ) { ARSettings.setLensScale(this, it / 100f) }
 
         addSlider(
-            "Разнос картинки для левого и правого глаза",
+            "Расстояние между центрами линз",
+            44,
+            56,
+            (ARSettings.lensSpacing(this) * 100f).toInt(),
+            " % ширины экрана"
+        ) { ARSettings.setLensSpacing(this, it / 100f) }
+
+        addSlider(
+            "Сдвиг кадра камеры между глазами (псевдостерео)",
             0,
             9,
             (ARSettings.eyeShift(this) * 100f).toInt(),

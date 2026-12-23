@@ -10,6 +10,7 @@ object ARSettings {
     private const val PREFS = "ar_headset_settings"
     private const val KEY_BACKGROUND = "background_mode"
     private const val KEY_LENS_SCALE = "lens_scale"
+    private const val KEY_LENS_SPACING = "lens_spacing"
     private const val KEY_EYE_SHIFT = "eye_shift"
     private const val KEY_CROP_Y = "crop_y"
     private const val KEY_BACKGROUND_URI = "background_uri"
@@ -32,6 +33,13 @@ object ARSettings {
 
     fun setLensScale(context: Context, value: Float) {
         prefs(context).edit().putFloat(KEY_LENS_SCALE, value.coerceIn(0.70f, 1.15f)).apply()
+    }
+
+    fun lensSpacing(context: Context): Float =
+        prefs(context).getFloat(KEY_LENS_SPACING, 0.50f).coerceIn(0.44f, 0.56f)
+
+    fun setLensSpacing(context: Context, value: Float) {
+        prefs(context).edit().putFloat(KEY_LENS_SPACING, value.coerceIn(0.44f, 0.56f)).apply()
     }
 
     fun eyeShift(context: Context): Float =
