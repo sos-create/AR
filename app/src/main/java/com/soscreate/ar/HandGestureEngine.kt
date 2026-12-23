@@ -29,7 +29,9 @@ data class HandInput(
     val landmarks: List<List<HandPoint>> = emptyList(),
     /** PinchButtonController.Signal name: NONE, CLICK, DOWN or UP. */
     val buttonSignal: String = "NONE",
-    val buttonHeld: Boolean = false
+    val buttonHeld: Boolean = false,
+    val quickMenuOpened: Boolean = false,
+    val quickMenuProgress: Float = 0f
 )
 
 class HandGestureEngine(
@@ -58,6 +60,7 @@ class HandGestureEngine(
     private var pinchActive = false
     private val gestureStabilizer = GestureStabilizer(framesRequired = 2)
     private val pinchButtonController = PinchButtonController()
+    private val quickMenuHoldDetector = QuickMenuHoldDetector(3_000L, 180L)
 
     private var calibrationActive = ARSettings.isOwnerHandCalibrationRequested(appContext)
     private var calibrationFrames = 0
@@ -190,6 +193,7 @@ class HandGestureEngine(
                         bitmap = bitmap,
                         hands = rawHands,
                         categories = rawCategories,
+                        handedness = handedness,
                         originalIndices = rawHands.indices.toList(),
                         allowActions = false
                     )
@@ -224,6 +228,7 @@ class HandGestureEngine(
                 bitmap = bitmap,
                 hands = ownerIndices.map { rawHands[it] },
                 categories = rawCategories,
+                handedness = handedness,
                 originalIndices = ownerIndices,
                 allowActions = true
             )
@@ -294,6 +299,7 @@ class HandGestureEngine(
         bitmap: Bitmap,
         hands: List<List<com.google.mediapipe.tasks.components.containers.NormalizedLandmark>>,
         categories: List<List<com.google.mediapipe.tasks.components.containers.Category>>,
+        handedness: List<List<com.google.mediapipe.tasks.components.containers.Category>>,
         originalIndices: List<Int>,
         allowActions: Boolean
     ) {
@@ -371,6 +377,32 @@ class HandGestureEngine(
             } else null
         } else null
 
+        val quickMenuPoseVisible = allowActions && hands.indices.any { localIndex ->
+            val categoryIndex = originalIndices[localIndex]
+            val mediaPipeSide = handedness.getOrNull(categoryIndex)
+                ?.firstOrNull()?.categoryName().orEmpty()
+            val points = hands[localIndex].map { point ->
+                HandPoint(point.x(), point.y())
+            }
+            QuickMenuGesture.matchesRightHandPose(
+                mediaPipeLabel = mediaPipeSide,
+                points = points,
+                unmirroredBackCamera = true
+            )
+        }
+        val nowMs = SystemClock.elapsedRealtime()
+        val quickMenuOpened = if (allowActions) {
+            quickMenuHoldDetector.update(quickMenuPoseVisible, nowMs)
+        } else {
+            quickMenuHoldDetector.reset()
+            false
+        }
+        val quickMenuProgress = if (allowActions) {
+            quickMenuHoldDetector.progress(nowMs)
+        } else {
+            0f
+        }
+
         val debugLandmarks = hands.take(2).map { hand ->
             hand.map { point ->
                 val (x, y) = HandGestureLogic.mapToVisibleCropUnclamped(
@@ -405,7 +437,9 @@ class HandGestureEngine(
                 confidence = if (rawGesture.isNotBlank()) categoryScore.coerceIn(0f, 1f) else 0f,
                 landmarks = debugLandmarks,
                 buttonSignal = buttonSignal.name,
-                buttonHeld = pinchButtonController.isHeld
+                buttonHeld = pinchButtonController.isHeld,
+                quickMenuOpened = quickMenuOpened,
+                quickMenuProgress = quickMenuProgress
             )
         )
     }
@@ -413,6 +447,7 @@ class HandGestureEngine(
     private fun publishNoHands() {
         pinchActive = false
         gestureStabilizer.reset()
+        quickMenuHoldDetector.update(false, SystemClock.elapsedRealtime())
         val buttonSignal = pinchButtonController.update(
             contact = false,
             handPresent = false,
@@ -448,6 +483,7 @@ class HandGestureEngine(
     fun close() {
         closed = true
         pinchButtonController.reset()
+        quickMenuHoldDetector.reset()
         runCatching { recognizer?.close() }
         recognizer = null
     }
