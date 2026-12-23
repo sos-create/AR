@@ -7,8 +7,10 @@ import java.util.ArrayDeque
 /** Pure gesture/cursor math; kept JVM-testable and independent of Android/MediaPipe. */
 object HandGestureLogic {
     const val CAMERA_CROP_SCALE = 0.82f
-    const val PINCH_ENTER_RATIO = 0.36f
-    const val PINCH_EXIT_RATIO = 0.49f
+    // Legacy single-frame thresholds retained for callers that use isPinching() directly.
+    // The production PinchRatioFilter below deliberately uses a more forgiving hysteresis.
+    const val PINCH_ENTER_RATIO = 0.30f
+    const val PINCH_EXIT_RATIO = 0.46f
     const val MIN_GESTURE_CONFIDENCE = 0.62f
 
     fun mapToVisibleCrop(
@@ -121,8 +123,8 @@ class GestureStabilizer(
 
 /** Median smoothing plus hysteresis for thumb/index contact, tolerant of one noisy landmark frame. */
 class PinchRatioFilter(
-    private val enterRatio: Float = HandGestureLogic.PINCH_ENTER_RATIO,
-    private val exitRatio: Float = HandGestureLogic.PINCH_EXIT_RATIO,
+    private val enterRatio: Float = 0.36f,
+    private val exitRatio: Float = 0.49f,
     private val strongContactRatio: Float = 0.17f
 ) {
     private val values = ArrayDeque<Float>()
