@@ -5,6 +5,9 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Rect
+import android.app.ActivityOptions
+import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -88,7 +91,14 @@ class ARSpaceActivity : ComponentActivity() {
         setContentView(root)
 
         scene.onExit = { finish() }
+        scene.onClosePanel = { finish() }
         scene.onRecenter = { headTracker.recenter() }
+        scene.onHomeAction = { action ->
+            if (action.startsWith("app:")) {
+                launchInstalledApp(action.removePrefix("app:"))
+            }
+        }
+        scene.setInstalledApps(loadInstalledApps())
         scene.onPanelTap = { x, y -> dispatchWebTap(x, y) }
         scene.onPanelScroll = { verticalDelta ->
             val scrollPixels = (-verticalDelta * PANEL_HEIGHT * 1.8f).toInt()
@@ -178,6 +188,48 @@ class ARSpaceActivity : ComponentActivity() {
             scene.setCameraStatus("Не удалось обновить виртуальную панель")
         } catch (_: RuntimeException) {
             scene.setCameraStatus("Браузер ещё загружает изображение")
+        }
+    }
+
+    private fun loadInstalledApps(): List<VrAppItem> {
+        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        return packageManager.queryIntentActivities(launcherIntent, 0)
+            .asSequence()
+            .filter { it.activityInfo.packageName != packageName }
+            .distinctBy { it.activityInfo.packageName }
+            .map {
+                VrAppItem(
+                    it.loadLabel(packageManager).toString(),
+                    it.activityInfo.packageName
+                )
+            }
+            .sortedBy { it.label.lowercase() }
+            .toList()
+    }
+
+    private fun launchInstalledApp(packageName: String) {
+        val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
+        if (launchIntent == null) {
+            scene.setCameraStatus("Приложение больше недоступно")
+            scene.setInstalledApps(loadInstalledApps())
+            return
+        }
+
+        runCatching {
+            val metrics = resources.displayMetrics
+            val marginX = (metrics.widthPixels * 0.06f).toInt()
+            val marginY = (metrics.heightPixels * 0.06f).toInt()
+            val bounds = Rect(
+                marginX,
+                marginY,
+                metrics.widthPixels - marginX,
+                metrics.heightPixels - marginY
+            )
+            val options = ActivityOptions.makeBasic().setLaunchBounds(bounds)
+            startActivity(launchIntent, options.toBundle())
+        }.onFailure {
+            runCatching { startActivity(launchIntent) }
+                .onFailure { scene.setCameraStatus("Не удалось открыть приложение") }
         }
     }
 
