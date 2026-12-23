@@ -1,0 +1,90 @@
+package com.soscreate.ar
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class HandPoseClassifierTest {
+
+    @Test
+    fun recognizesVictoryWhenIndexAndMiddleAreExtended() {
+        assertEquals("Victory", HandPoseClassifier.classify(handPose(
+            index = FingerPose.EXTENDED,
+            middle = FingerPose.EXTENDED,
+            ring = FingerPose.CURLED,
+            little = FingerPose.CURLED
+        )))
+    }
+
+    @Test
+    fun recognizesClosedFistWhenAllFourFingersAreCurled() {
+        assertEquals("Closed_Fist", HandPoseClassifier.classify(handPose(
+            index = FingerPose.CURLED,
+            middle = FingerPose.CURLED,
+            ring = FingerPose.CURLED,
+            little = FingerPose.CURLED
+        )))
+    }
+
+    @Test
+    fun recognizesThumbUpSeparatelyFromFist() {
+        val points = handPose(
+            index = FingerPose.CURLED,
+            middle = FingerPose.CURLED,
+            ring = FingerPose.CURLED,
+            little = FingerPose.CURLED
+        ).toMutableList()
+        points[2] = HandPoint(0.38f, 0.68f)
+        points[3] = HandPoint(0.34f, 0.53f)
+        points[4] = HandPoint(0.31f, 0.35f)
+        assertEquals("Thumb_Up", HandPoseClassifier.classify(points))
+    }
+
+    @Test
+    fun rejectsIncompleteLandmarkList() {
+        assertNull(HandPoseClassifier.classify(List(10) { HandPoint(0.5f, 0.5f) }))
+    }
+
+    private enum class FingerPose { EXTENDED, CURLED }
+
+    private fun handPose(
+        index: FingerPose,
+        middle: FingerPose,
+        ring: FingerPose,
+        little: FingerPose
+    ): List<HandPoint> {
+        val points = MutableList(21) { HandPoint(0.5f, 0.6f) }
+        points[0] = HandPoint(0.50f, 0.82f)
+        setFinger(points, 5, 6, 7, 8, 0.32f, index)
+        setFinger(points, 9, 10, 11, 12, 0.44f, middle)
+        setFinger(points, 13, 14, 15, 16, 0.56f, ring)
+        setFinger(points, 17, 18, 19, 20, 0.67f, little)
+        points[1] = HandPoint(0.44f, 0.73f)
+        points[2] = HandPoint(0.39f, 0.70f)
+        points[3] = HandPoint(0.34f, 0.72f)
+        points[4] = HandPoint(0.30f, 0.70f)
+        return points
+    }
+
+    private fun setFinger(
+        points: MutableList<HandPoint>,
+        mcp: Int,
+        pip: Int,
+        dip: Int,
+        tip: Int,
+        x: Float,
+        pose: FingerPose
+    ) {
+        if (pose == FingerPose.EXTENDED) {
+            points[mcp] = HandPoint(x, 0.60f)
+            points[pip] = HandPoint(x - 0.01f, 0.43f)
+            points[dip] = HandPoint(x - 0.02f, 0.28f)
+            points[tip] = HandPoint(x - 0.025f, 0.12f)
+        } else {
+            points[mcp] = HandPoint(x, 0.60f)
+            points[pip] = HandPoint(x + 0.04f, 0.66f)
+            points[dip] = HandPoint(x - 0.01f, 0.73f)
+            points[tip] = HandPoint(x - 0.06f, 0.68f)
+        }
+    }
+}
