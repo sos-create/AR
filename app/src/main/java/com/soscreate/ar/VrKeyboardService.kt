@@ -286,7 +286,7 @@ private class VrKeyboardView(
                 listOf("!", "@", "#", "$", "%", "&", "-", "+", "(", ")")
                     .map { Key(it, VrKeyAction.CHAR, it) },
                 listOf(Key("ABC", VrKeyAction.SYMBOLS)) +
-                    listOf(":", ";", "'", """, "/", "?", "⌫").map {
+                    listOf(":", ";", "'", "\"", "/", "?", "⌫").map {
                         Key(it, if (it == "⌫") VrKeyAction.BACKSPACE else VrKeyAction.CHAR, it)
                     },
                 bottomRow()

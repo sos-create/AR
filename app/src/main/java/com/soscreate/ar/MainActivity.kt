@@ -4,6 +4,7 @@ import android.app.AlertDialog
 import android.app.ActivityOptions
 import android.app.role.RoleManager
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.Typeface
