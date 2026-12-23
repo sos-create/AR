@@ -1,0 +1,111 @@
+package com.soscreate.ar
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Bundle
+import android.view.KeyEvent
+import android.view.View
+import androidx.activity.ComponentActivity
+import androidx.core.content.ContextCompat
+
+class StereoActivity : ComponentActivity() {
+
+    private lateinit var scene: StereoSceneView
+    private lateinit var headTracker: HeadPoseTracker
+    private var cameraFeed: CameraFeed? = null
+
+    companion object {
+        private const val CAMERA_PERMISSION_REQUEST = 701
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        hideSystemUi()
+
+        scene = StereoSceneView(this, SceneKind.HOME)
+        scene.onExit = { finish() }
+        scene.onRecenter = { headTracker.recenter() }
+        setContentView(scene)
+
+        headTracker = HeadPoseTracker(this) { yaw, pitch, roll ->
+            scene.setHeadPose(yaw, pitch, roll)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        headTracker.start()
+        ensureCamera()
+    }
+
+    override fun onPause() {
+        cameraFeed?.stop()
+        headTracker.stop()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        cameraFeed?.close()
+        cameraFeed = null
+        super.onDestroy()
+    }
+
+    private fun ensureCamera() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.CAMERA), CAMERA_PERMISSION_REQUEST)
+            return
+        }
+
+        if (cameraFeed == null) {
+            cameraFeed = CameraFeed(
+                this,
+                this,
+                { bitmap -> scene.setCameraFrame(bitmap) },
+                { input -> scene.post { scene.onHandInput(input) } },
+                { status -> scene.setCameraStatus(status) }
+            )
+        }
+        cameraFeed?.start()
+    }
+
+    @Deprecated("Deprecated in Android SDK; required for runtime camera permission callback")
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == CAMERA_PERMISSION_REQUEST) {
+            if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+                ensureCamera()
+            } else {
+                scene.setCameraStatus("Нет доступа к камере: фоновые режимы доступны, жесты отключены")
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun hideSystemUi() {
+        window.decorView.systemUiVisibility =
+            View.SYSTEM_UI_FLAG_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+            headTracker.recenter()
+            return true
+        }
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            finish()
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+}

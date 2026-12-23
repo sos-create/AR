@@ -1,0 +1,350 @@
+package com.soscreate.ar
+
+import android.app.AlertDialog
+import android.app.role.RoleManager
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.view.View
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.Spinner
+import android.widget.TextView
+import androidx.activity.ComponentActivity
+
+class MainActivity : ComponentActivity() {
+
+    companion object {
+        private const val REQUEST_BACKGROUND = 501
+        private const val REQUEST_HOME_ROLE = 502
+    }
+
+    private val pageColor = Color.rgb(8, 10, 20)
+    private val cardColor = Color.rgb(19, 23, 39)
+    private val accentColor = Color.rgb(139, 124, 255)
+    private lateinit var content: LinearLayout
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.statusBarColor = pageColor
+        window.navigationBarColor = pageColor
+        buildScreen()
+    }
+
+    private fun buildScreen() {
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(pageColor)
+            isFillViewport = true
+        }
+        content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(28), dp(20), dp(32))
+        }
+        scroll.addView(content)
+        setContentView(scroll)
+
+        val title = TextView(this).apply {
+            text = "AR HEADSET"
+            textSize = 29f
+            setTextColor(Color.WHITE)
+            typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
+        }
+        content.addView(title)
+
+        val subtitle = TextView(this).apply {
+            text = "Телефон превращается в стерео-экран для VR-очков"
+            textSize = 14f
+            setTextColor(Color.rgb(173, 180, 203))
+            setPadding(0, dp(7), 0, dp(18))
+        }
+        content.addView(subtitle)
+
+        addCard(
+            "Быстрый запуск",
+            "Два квадратных изображения для линз, управление поворотом головы и жестами."
+        )
+        addButton("Запустить VR-режим") {
+            startActivity(Intent(this, StereoActivity::class.java))
+        }
+        addButton("Открыть AR-пространство 16:9") {
+            askForUrl()
+        }
+        addButton("Запустить установленное приложение") {
+            showInstalledApps()
+        }
+        addButton("Сделать AR Headset главным лаунчером") {
+            requestHomeRole()
+        }
+
+        addCard(
+            "Изображение и окружение",
+            "Выбери, что будет видно вокруг виртуальной панели. Камера нужна также для распознавания рук."
+        )
+        val modeNames = listOf(
+            "Камера — видеть реальное окружение",
+            "Тёмный фон",
+            "Звёздное пространство",
+            "Синий фон",
+            "Собственная картинка"
+        )
+        val modeValues = listOf(
+            BackgroundMode.CAMERA,
+            BackgroundMode.DARK,
+            BackgroundMode.STARS,
+            BackgroundMode.BLUE,
+            BackgroundMode.IMAGE
+        )
+        val spinner = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                modeNames
+            )
+            setSelection(modeValues.indexOf(ARSettings.backgroundMode(this@MainActivity)).coerceAtLeast(0))
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    ARSettings.setBackgroundMode(this@MainActivity, modeValues[position])
+                }
+            }
+        }
+        content.addView(spinner, matchWrap().apply { topMargin = dp(8) })
+
+        addButton("Выбрать изображение для фона") {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "image/*"
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+            }
+            startActivityForResult(intent, REQUEST_BACKGROUND)
+        }
+
+        addCard(
+            "Оптика и кадрирование",
+            "Настройка под расстояние между линзами и размер видимого изображения. По умолчанию берётся нижняя часть кадра камеры."
+        )
+        addSlider(
+            "Размер изображения в линзе",
+            70,
+            115,
+            (ARSettings.lensScale(this) * 100f).toInt(),
+            " %"
+        ) { ARSettings.setLensScale(this, it / 100f) }
+
+        addSlider(
+            "Разнос картинки для левого и правого глаза",
+            0,
+            9,
+            (ARSettings.eyeShift(this) * 100f).toInt(),
+            " %"
+        ) { ARSettings.setEyeShift(this, it / 100f) }
+
+        addSlider(
+            "Смещение кадра к нижней части",
+            0,
+            100,
+            (ARSettings.cropY(this) * 100f).toInt(),
+            " %"
+        ) { ARSettings.setCropY(this, it / 100f) }
+
+        addCard(
+            "Управление",
+            "Указательный палец — курсор; щипок большим и указательным — перемещение панели; две руки — масштаб; большой палец вверх — центрировать взгляд; V-жест — выйти."
+        )
+        val note = TextView(this).apply {
+            text = "Важно: картинка камеры моноскопическая и дублируется для двух глаз — это не настоящая стереокамера. Гироскоп даёт поворот головы (3DoF), но не отслеживает перемещение тела в комнате. AR-пространство показывает встроенную веб-панель; Android не разрешает произвольно встраивать любое стороннее приложение в чужое окно."
+            textSize = 13f
+            setTextColor(Color.rgb(184, 190, 211))
+            setPadding(0, dp(8), 0, dp(4))
+        }
+        content.addView(note)
+    }
+
+    private fun addCard(heading: String, description: String) {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(cardColor, 18)
+            setPadding(dp(16), dp(15), dp(16), dp(14))
+        }
+        val title = TextView(this).apply {
+            text = heading
+            textSize = 17f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+        }
+        val body = TextView(this).apply {
+            text = description
+            textSize = 13f
+            setTextColor(Color.rgb(174, 181, 205))
+            setPadding(0, dp(6), 0, 0)
+        }
+        card.addView(title)
+        card.addView(body)
+        content.addView(card, matchWrap().apply {
+            topMargin = dp(20)
+            bottomMargin = dp(8)
+        })
+    }
+
+    private fun addButton(label: String, onClick: () -> Unit) {
+        val button = Button(this).apply {
+            text = label
+            isAllCaps = false
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            background = rounded(accentColor, 14)
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+            setOnClickListener { onClick() }
+        }
+        content.addView(button, matchWrap().apply { topMargin = dp(9) })
+    }
+
+    private fun addSlider(
+        label: String,
+        minimum: Int,
+        maximum: Int,
+        initial: Int,
+        suffix: String,
+        onChange: (Int) -> Unit
+    ) {
+        val wrapper = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(8), 0, dp(8))
+        }
+        val labelView = TextView(this).apply {
+            text = label + ": " + initial + suffix
+            textSize = 14f
+            setTextColor(Color.WHITE)
+        }
+        val seek = SeekBar(this).apply {
+            max = maximum - minimum
+            progress = (initial - minimum).coerceIn(0, max)
+            progressTintList = android.content.res.ColorStateList.valueOf(accentColor)
+            thumbTintList = android.content.res.ColorStateList.valueOf(accentColor)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    val value = minimum + progress
+                    labelView.text = label + ": " + value + suffix
+                    if (fromUser) onChange(value)
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+                override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+            })
+        }
+        wrapper.addView(labelView)
+        wrapper.addView(seek)
+        content.addView(wrapper, matchWrap())
+    }
+
+    private fun askForUrl() {
+        val input = EditText(this).apply {
+            setSingleLine(true)
+            hint = "https://example.com"
+            setText("https://www.google.com")
+            setTextColor(Color.WHITE)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Открыть сайт в AR-панели")
+            .setView(input)
+            .setPositiveButton("Открыть") { _, _ ->
+                var url = input.text.toString().trim()
+                if (url.isNotBlank()) {
+                    if (!url.startsWith("http://") && !url.startsWith("https://")) {
+                        url = "https://" + url
+                    }
+                    startActivity(
+                        Intent(this, ARSpaceActivity::class.java)
+                            .putExtra(ARSpaceActivity.EXTRA_URL, url)
+                    )
+                }
+            }
+            .setNegativeButton("Отмена", null)
+            .show()
+    }
+
+    private fun showInstalledApps() {
+        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val apps = packageManager.queryIntentActivities(launcherIntent, 0)
+            .filter { it.activityInfo.packageName != packageName }
+            .distinctBy { it.activityInfo.packageName }
+            .sortedBy { it.loadLabel(packageManager).toString().lowercase() }
+
+        if (apps.isEmpty()) {
+            AlertDialog.Builder(this)
+                .setMessage("Не удалось получить список приложений.")
+                .setPositiveButton("OK", null)
+                .show()
+            return
+        }
+
+        val labels = apps.map { it.loadLabel(packageManager).toString() }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Приложения телефона")
+            .setItems(labels) { _, index ->
+                val selectedPackage = apps[index].activityInfo.packageName
+                val launch = packageManager.getLaunchIntentForPackage(selectedPackage)
+                if (launch != null) {
+                    runCatching { startActivity(launch) }
+                }
+            }
+            .setNegativeButton("Закрыть", null)
+            .setMessage("Выбранное приложение запускается обычным способом Android, вне стерео-панели.")
+            .show()
+    }
+
+    private fun requestHomeRole() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val manager = getSystemService(RoleManager::class.java)
+            if (manager != null && manager.isRoleAvailable(RoleManager.ROLE_HOME)) {
+                if (manager.isRoleHeld(RoleManager.ROLE_HOME)) {
+                    AlertDialog.Builder(this)
+                        .setMessage("AR Headset уже выбран главным лаунчером.")
+                        .setPositiveButton("OK", null)
+                        .show()
+                } else {
+                    startActivityForResult(
+                        manager.createRequestRoleIntent(RoleManager.ROLE_HOME),
+                        REQUEST_HOME_ROLE
+                    )
+                }
+            }
+        } else {
+            startActivity(Intent(Settings.ACTION_HOME_SETTINGS))
+        }
+    }
+
+    @Deprecated("Deprecated in Android SDK; retained for document-picker compatibility")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_BACKGROUND && resultCode == RESULT_OK) {
+            val uri = data?.data ?: return
+            runCatching {
+                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            ARSettings.setBackgroundUri(this, uri.toString())
+            ARSettings.setBackgroundMode(this, BackgroundMode.IMAGE)
+            buildScreen()
+        }
+    }
+
+    private fun rounded(color: Int, radius: Int) = GradientDrawable().apply {
+        setColor(color)
+        cornerRadius = dp(radius).toFloat()
+    }
+
+    private fun matchWrap() = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT,
+        LinearLayout.LayoutParams.WRAP_CONTENT
+    )
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+}
