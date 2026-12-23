@@ -58,6 +58,24 @@ class StereoSceneView(
         color = Color.WHITE
         style = Paint.Style.FILL
     }
+    private val handGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(55, 60, 245, 205)
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val handJointPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(115, 255, 224)
+        style = Paint.Style.FILL
+    }
+    private val handTipPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        style = Paint.Style.FILL
+    }
+    private val handPalmPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(42, 75, 235, 205)
+        style = Paint.Style.FILL
+    }
     private val windowClosePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.rgb(190, 48, 65)
         style = Paint.Style.FILL
@@ -260,6 +278,8 @@ class StereoSceneView(
                         onRecenter?.invoke()
                     }
                 }
+                // Gesture 2: a stable open palm performs one click at the index cursor.
+                "Open_Palm" -> dispatchPanelTap(input.x, input.y)
                 "Victory" -> onExit?.invoke()
             }
             lastGesture = input.gesture
@@ -900,45 +920,70 @@ class StereoSceneView(
     private fun drawHandSkeleton(canvas: Canvas, eye: RectF) {
         if (detectedHandCount == 0) return
 
-        // MediaPipe hand landmark connections: wrist -> palm -> five fingers.
-        val connections = arrayOf(
+        // Anatomical palm mesh plus softly glowing finger bones. Each joint has a
+        // small filled core and a translucent halo so the tracked hand reads clearly
+        // in both lenses without obscuring the camera image.
+        val chains = arrayOf(
             intArrayOf(0, 1, 2, 3, 4),
             intArrayOf(0, 5, 6, 7, 8),
-            intArrayOf(5, 9, 10, 11, 12),
-            intArrayOf(9, 13, 14, 15, 16),
-            intArrayOf(13, 17, 18, 19, 20),
-            intArrayOf(0, 17)
+            intArrayOf(5, 9, 13, 17),
+            intArrayOf(0, 17, 18, 19, 20),
+            intArrayOf(5, 6, 7, 8),
+            intArrayOf(9, 10, 11, 12),
+            intArrayOf(13, 14, 15, 16),
+            intArrayOf(17, 18, 19, 20)
         )
+        val palmOutline = intArrayOf(0, 5, 9, 13, 17)
 
         detectedLandmarks.take(2).forEach { hand ->
             if (hand.size < 21) return@forEach
-            connections.forEach { chain ->
-                for (i in 0 until chain.size - 1) {
-                    val a = hand[chain[i]]
-                    val b = hand[chain[i + 1]]
-                    if (a.x in 0f..1f && a.y in 0f..1f &&
-                        b.x in 0f..1f && b.y in 0f..1f
-                    ) {
-                        canvas.drawLine(
-                            eye.left + a.x * eye.width(),
-                            eye.top + a.y * eye.height(),
-                            eye.left + b.x * eye.width(),
-                            eye.top + b.y * eye.height(),
-                            handLinePaint
-                        )
+            val points = hand.map { point ->
+                eye.left + point.x * eye.width() to eye.top + point.y * eye.height()
+            }
+            val validPalm = palmOutline.all { hand[it].x in 0f..1f && hand[it].y in 0f..1f }
+            if (validPalm) {
+                val path = android.graphics.Path().apply {
+                    moveTo(points[palmOutline[0]].first, points[palmOutline[0]].second)
+                    for (i in 1 until palmOutline.size) {
+                        lineTo(points[palmOutline[i]].first, points[palmOutline[i]].second)
                     }
+                    close()
+                }
+                canvas.drawPath(path, handPalmPaint)
+            }
+
+            chains.forEach { chain ->
+                for (i in 0 until chain.size - 1) {
+                    val aIndex = chain[i]
+                    val bIndex = chain[i + 1]
+                    val a = hand[aIndex]
+                    val b = hand[bIndex]
+                    if (a.x !in 0f..1f || a.y !in 0f..1f ||
+                        b.x !in 0f..1f || b.y !in 0f..1f) continue
+                    val ax = points[aIndex].first
+                    val ay = points[aIndex].second
+                    val bx = points[bIndex].first
+                    val by = points[bIndex].second
+                    handGlowPaint.strokeWidth = dp(if (aIndex == 0) 7f else 5f)
+                    canvas.drawLine(ax, ay, bx, by, handGlowPaint)
+                    handLinePaint.strokeWidth = dp(if (aIndex == 0) 2.8f else 2.2f)
+                    canvas.drawLine(ax, ay, bx, by, handLinePaint)
                 }
             }
 
-            hand.forEach { point ->
-                if (point.x in 0f..1f && point.y in 0f..1f) {
-                    canvas.drawCircle(
-                        eye.left + point.x * eye.width(),
-                        eye.top + point.y * eye.height(),
-                        dp(2.2f),
-                        handPointPaint
-                    )
+            hand.forEachIndexed { index, point ->
+                if (point.x !in 0f..1f || point.y !in 0f..1f) return@forEachIndexed
+                val (x, y) = points[index]
+                val radius = when (index) {
+                    4, 8, 12, 16, 20 -> dp(4.0f)
+                    0, 5, 9, 13, 17 -> dp(3.3f)
+                    else -> dp(2.5f)
                 }
+                canvas.drawCircle(x, y, radius * 2.0f, handGlowPaint.apply {
+                    style = Paint.Style.FILL
+                    strokeWidth = 0f
+                })
+                canvas.drawCircle(x, y, radius, if (index in intArrayOf(4, 8, 12, 16, 20)) handTipPaint else handJointPaint)
             }
         }
     }
