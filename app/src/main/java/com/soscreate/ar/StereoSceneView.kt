@@ -49,6 +49,15 @@ class StereoSceneView(
         color = Color.rgb(188, 195, 220)
         textSize = dp(10f)
     }
+    private val handLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(71, 220, 180)
+        strokeWidth = dp(1.7f)
+        style = Paint.Style.STROKE
+    }
+    private val handPointPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        style = Paint.Style.FILL
+    }
 
     private var cameraFrame: Bitmap? = null
     private var panelFrame: Bitmap? = null
@@ -76,6 +85,10 @@ class StereoSceneView(
     private var installedApps: List<VrAppItem> = emptyList()
 
     private var cameraStatus = "Ожидание камеры"
+    private var detectedHandCount = 0
+    private var detectedGesture = ""
+    private var gestureConfidence = 0f
+    private var detectedLandmarks: List<List<HandPoint>> = emptyList()
 
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private var touchDownX = 0f
@@ -153,7 +166,12 @@ class StereoSceneView(
             input.gesture == "Open_Palm" ||
             input.gesture == "Closed_Fist" || input.pinch
 
-        if (input.twoHandSpread != null) {
+        detectedHandCount = input.handCount
+        detectedGesture = input.gesture
+        gestureConfidence = input.confidence
+        detectedLandmarks = input.landmarks
+
+        if (sceneKind == SceneKind.SPACE && input.twoHandSpread != null) {
             val previous = lastSpread
             if (previous != null && previous > 0.01f) {
                 val ratio = (input.twoHandSpread / previous).coerceIn(0.90f, 1.10f)
@@ -174,7 +192,7 @@ class StereoSceneView(
             }
         }
 
-        if (input.pinch) {
+        if (sceneKind == SceneKind.SPACE && input.pinch) {
             if (wasPinching) {
                 panelOffsetX += (input.x - lastHandX) * width * 0.85f
                 panelOffsetY += (input.y - lastHandY) * height * 0.85f
@@ -225,8 +243,11 @@ class StereoSceneView(
         drawEye(canvas, rightEye, false)
 
         textPaint.textSize = dp(9f)
-        textPaint.color = Color.argb(210, 224, 228, 245)
-        val status = cameraStatus.take(54) + "  •  " + when (ARSettings.backgroundMode(context)) {
+        textPaint.color = Color.argb(235, 224, 228, 245)
+        val gestureLabel = detectedGesture.takeIf { it.isNotBlank() } ?: "поза —"
+        val handLabel = "рук: $detectedHandCount · $gestureLabel"
+        val status = cameraStatus.take(28) + " · " + handLabel + " · " +
+            (gestureConfidence * 100f).toInt() + "% · " + when (ARSettings.backgroundMode(context)) {
             BackgroundMode.CAMERA -> "камера"
             BackgroundMode.DARK -> "тёмный фон"
             BackgroundMode.STARS -> "звёзды"
@@ -254,6 +275,7 @@ class StereoSceneView(
         drawPanel(canvas, panelRect(eye, leftEye))
         canvas.restoreToCount(panelSave)
 
+        drawHandSkeleton(canvas, eye)
         drawPointer(canvas, eye)
         canvas.drawRoundRect(eye, dp(8f), dp(8f), borderPaint)
         canvas.restoreToCount(clipSave)
@@ -524,10 +546,57 @@ class StereoSceneView(
         )
     }
 
+    private fun drawHandSkeleton(canvas: Canvas, eye: RectF) {
+        if (detectedHandCount == 0) return
+
+        // MediaPipe hand landmark connections: wrist -> palm -> five fingers.
+        val connections = arrayOf(
+            intArrayOf(0, 1, 2, 3, 4),
+            intArrayOf(0, 5, 6, 7, 8),
+            intArrayOf(5, 9, 10, 11, 12),
+            intArrayOf(9, 13, 14, 15, 16),
+            intArrayOf(13, 17, 18, 19, 20),
+            intArrayOf(0, 17)
+        )
+
+        detectedLandmarks.take(2).forEach { hand ->
+            if (hand.size < 21) return@forEach
+            connections.forEach { chain ->
+                for (i in 0 until chain.size - 1) {
+                    val a = hand[chain[i]]
+                    val b = hand[chain[i + 1]]
+                    if (a.x in 0f..1f && a.y in 0f..1f &&
+                        b.x in 0f..1f && b.y in 0f..1f
+                    ) {
+                        canvas.drawLine(
+                            eye.left + a.x * eye.width(),
+                            eye.top + a.y * eye.height(),
+                            eye.left + b.x * eye.width(),
+                            eye.top + b.y * eye.height(),
+                            handLinePaint
+                        )
+                    }
+                }
+            }
+
+            hand.forEach { point ->
+                if (point.x in 0f..1f && point.y in 0f..1f) {
+                    canvas.drawCircle(
+                        eye.left + point.x * eye.width(),
+                        eye.top + point.y * eye.height(),
+                        dp(2.2f),
+                        handPointPaint
+                    )
+                }
+            }
+        }
+    }
+
     private fun drawPointer(canvas: Canvas, eye: RectF) {
         if (!pointerVisible) return
-        val localX = if (pointerX < 0.5f) pointerX * 2f else (pointerX - 0.5f) * 2f
-        val centerX = eye.left + eye.width() * localX
+        // Coordinates already map to the square camera crop, so each lens uses the same
+        // normalized point (not alternating halves of the phone screen).
+        val centerX = eye.left + eye.width() * pointerX
         val centerY = eye.top + eye.height() * pointerY
         fillPaint.color = Color.argb(70, 139, 124, 255)
         canvas.drawCircle(centerX, centerY, dp(15f), fillPaint)
@@ -538,12 +607,12 @@ class StereoSceneView(
     private fun dispatchPanelTap(x: Float, y: Float) {
         if (width <= 0 || height <= 0) return
 
-        val inLeft = x < 0.5f
-        val eye = eyeRect(inLeft)
-        val localX = if (inLeft) x * 2f else (x - 0.5f) * 2f
-        val px = eye.left + eye.width() * localX
+        // The hand cursor is expressed in the camera crop, shared by both eye images.
+        // Hit-test once against the left-eye copy because the WebView itself is singular.
+        val eye = eyeRect(true)
+        val px = eye.left + eye.width() * x.coerceIn(0f, 1f)
         val py = eye.top + eye.height() * y.coerceIn(0f, 1f)
-        val panel = panelRect(eye, inLeft)
+        val panel = panelRect(eye, true)
 
         if (panel.contains(px, py) && panel.width() > 0f && panel.height() > 0f) {
             val nx = ((px - panel.left) / panel.width()).coerceIn(0f, 1f)
@@ -614,12 +683,10 @@ class StereoSceneView(
     private fun dispatchPanelScroll(x: Float, y: Float, verticalDelta: Float) {
         if (width <= 0 || height <= 0) return
 
-        val inLeft = x < 0.5f
-        val eye = eyeRect(inLeft)
-        val localX = if (inLeft) x * 2f else (x - 0.5f) * 2f
-        val px = eye.left + eye.width() * localX
+        val eye = eyeRect(true)
+        val px = eye.left + eye.width() * x.coerceIn(0f, 1f)
         val py = eye.top + eye.height() * y.coerceIn(0f, 1f)
-        val panel = panelRect(eye, inLeft)
+        val panel = panelRect(eye, true)
 
         if (panel.contains(px, py)) {
             onPanelScroll?.invoke(verticalDelta)
