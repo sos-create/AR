@@ -298,6 +298,8 @@ class StereoSceneView(
     private var panelGrabMode = PanelGrabMode.NONE
     private var grabbedSpatialWindowId: Int? = null
     private var spatialTouchDisplayId: Int? = null
+    private var lastSpatialTouchX = 0f
+    private var lastSpatialTouchY = 0f
     private var spatialGrabMode = SpatialGrabMode.NONE
     private var panelGrabLastX = 0f
     private var panelGrabLastY = 0f
@@ -324,7 +326,7 @@ class StereoSceneView(
 
         if (input.handCount == 0) {
             // A lost owner hand must never leave a virtual touch held down.
-            spatialTouchDisplayId?.let { onSpatialWindowTouch?.invoke(it, MotionEvent.ACTION_CANCEL, pointerX, pointerY) }
+            spatialTouchDisplayId?.let { onSpatialWindowTouch?.invoke(it, MotionEvent.ACTION_CANCEL, lastSpatialTouchX, lastSpatialTouchY) }
             spatialTouchDisplayId = null
             grabbedSpatialWindowId = null
             spatialGrabMode = SpatialGrabMode.NONE
@@ -428,7 +430,7 @@ class StereoSceneView(
 
     private fun finishPanelGrab() {
         spatialTouchDisplayId?.let {
-            onSpatialWindowTouch?.invoke(it, MotionEvent.ACTION_UP, pointerX, pointerY)
+            onSpatialWindowTouch?.invoke(it, MotionEvent.ACTION_UP, lastSpatialTouchX, lastSpatialTouchY)
         }
         spatialTouchDisplayId = null
         grabbedSpatialWindowId = null
@@ -453,6 +455,8 @@ class StereoSceneView(
                 else -> {
                     spatialGrabMode = SpatialGrabMode.TOUCH
                     spatialTouchDisplayId = window.displayId
+                    lastSpatialTouchX = spatialHit.x
+                    lastSpatialTouchY = spatialHit.y
                     onSpatialWindowTouch?.invoke(
                         window.displayId, MotionEvent.ACTION_DOWN, spatialHit.x, spatialHit.y
                     )
@@ -516,6 +520,8 @@ class StereoSceneView(
                 }
                 SpatialGrabMode.TOUCH -> {
                     findSpatialWindowHit(x, y)?.takeIf { it.window.displayId == grabbedId }?.let { hit ->
+                        lastSpatialTouchX = hit.x
+                        lastSpatialTouchY = hit.y
                         onSpatialWindowTouch?.invoke(
                             grabbedId, MotionEvent.ACTION_MOVE, hit.x, hit.y
                         )
