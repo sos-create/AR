@@ -2,11 +2,13 @@ package com.soscreate.ar
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
@@ -17,6 +19,7 @@ import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.core.content.ContextCompat
+import kotlin.math.min
 
 class ARSpaceActivity : ComponentActivity() {
 
@@ -35,6 +38,7 @@ class ARSpaceActivity : ComponentActivity() {
     private val handler = Handler(Looper.getMainLooper())
     private var cameraFeed: CameraFeed? = null
     private var captureRunnable: Runnable? = null
+    private var panelBitmap: Bitmap? = null
 
     @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -43,15 +47,9 @@ class ARSpaceActivity : ComponentActivity() {
         hideSystemUi()
 
         root = FrameLayout(this)
-        scene = StereoSceneView(this, SceneKind.SPACE)
-        root.addView(
-            scene,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-        )
 
+        // Keep the WebView attached to a real, visible layout region. A WebView placed outside
+        // the parent bounds can stop producing frames on some Android/WebView versions.
         webView = WebView(this).apply {
             setBackgroundColor(Color.WHITE)
             settings.javaScriptEnabled = true
@@ -60,6 +58,7 @@ class ARSpaceActivity : ComponentActivity() {
             settings.loadWithOverviewMode = true
             settings.builtInZoomControls = true
             settings.displayZoomControls = false
+            settings.mediaPlaybackRequiresUserGesture = true
             webChromeClient = WebChromeClient()
             webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView?, url: String?) {
@@ -68,11 +67,24 @@ class ARSpaceActivity : ComponentActivity() {
             }
         }
 
-        // The WebView is a first-party virtual browser panel, not a capture of arbitrary apps.
-        val panelParams = FrameLayout.LayoutParams(PANEL_WIDTH, PANEL_HEIGHT)
-        panelParams.leftMargin = resources.displayMetrics.widthPixels + PANEL_WIDTH
-        root.addView(webView, panelParams)
+        val displayWidth = resources.displayMetrics.widthPixels.coerceAtLeast(1)
+        val displayHeight = resources.displayMetrics.heightPixels.coerceAtLeast(1)
+        val viewWidth = min(displayWidth, (displayHeight * 16f / 9f).toInt())
+            .coerceAtLeast(1)
+        val viewHeight = (viewWidth * 9f / 16f).toInt().coerceAtLeast(1)
+        root.addView(
+            webView,
+            FrameLayout.LayoutParams(viewWidth, viewHeight, Gravity.CENTER)
+        )
 
+        scene = StereoSceneView(this, SceneKind.SPACE)
+        root.addView(
+            scene,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
         setContentView(root)
 
         scene.onExit = { finish() }
@@ -83,18 +95,17 @@ class ARSpaceActivity : ComponentActivity() {
             scene.setHeadPose(yaw, pitch, roll)
         }
 
-        var url = intent.getStringExtra(EXTRA_URL) ?: "https://www.google.com"
-        if (!url.startsWith("https://") && !url.startsWith("http://")) {
-            url = "https://" + url
+        val requestedUrl = intent.getStringExtra(EXTRA_URL).orEmpty().trim()
+        val url = when {
+            requestedUrl.isBlank() -> "https://www.google.com"
+            requestedUrl.startsWith("https://", ignoreCase = true) ||
+                requestedUrl.startsWith("http://", ignoreCase = true) -> requestedUrl
+            else -> "https://" + requestedUrl
         }
+
         webView.loadUrl(url)
         webView.post {
-            webView.measure(
-                View.MeasureSpec.makeMeasureSpec(PANEL_WIDTH, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(PANEL_HEIGHT, View.MeasureSpec.EXACTLY)
-            )
-            webView.layout(0, 0, PANEL_WIDTH, PANEL_HEIGHT)
-            scheduleSnapshot()
+            if (!isFinishing && !isDestroyed) scheduleSnapshot()
         }
     }
 
@@ -115,10 +126,13 @@ class ARSpaceActivity : ComponentActivity() {
 
     override fun onDestroy() {
         captureRunnable?.let { handler.removeCallbacks(it) }
+        captureRunnable = null
         cameraFeed?.close()
         cameraFeed = null
         webView.stopLoading()
         webView.destroy()
+        panelBitmap?.recycle()
+        panelBitmap = null
         super.onDestroy()
     }
 
@@ -128,38 +142,54 @@ class ARSpaceActivity : ComponentActivity() {
             override fun run() {
                 if (isFinishing || isDestroyed) return
                 capturePanel()
-                handler.postDelayed(this, 280L)
+                handler.postDelayed(this, 140L)
             }
         }
         captureRunnable = task
-        handler.postDelayed(task, 250L)
+        handler.postDelayed(task, 100L)
     }
 
     private fun capturePanel() {
         if (!::webView.isInitialized || webView.width <= 0 || webView.height <= 0) return
-        runCatching {
-            val bitmap = android.graphics.Bitmap.createBitmap(
+        try {
+            val bitmap = panelBitmap ?: Bitmap.createBitmap(
                 PANEL_WIDTH,
                 PANEL_HEIGHT,
-                android.graphics.Bitmap.Config.ARGB_8888
-            )
+                Bitmap.Config.ARGB_8888
+            ).also { panelBitmap = it }
+
             val canvas = Canvas(bitmap)
+            canvas.drawColor(Color.WHITE)
+            canvas.save()
+            canvas.scale(
+                PANEL_WIDTH.toFloat() / webView.width.toFloat(),
+                PANEL_HEIGHT.toFloat() / webView.height.toFloat()
+            )
             webView.draw(canvas)
+            canvas.restore()
             scene.setPanelFrame(bitmap)
+        } catch (_: IllegalArgumentException) {
+            scene.setCameraStatus("Не удалось обновить виртуальную панель")
+        } catch (_: RuntimeException) {
+            scene.setCameraStatus("Браузер ещё загружает изображение")
         }
     }
 
     private fun dispatchWebTap(x: Float, y: Float) {
-        if (!::webView.isInitialized) return
-        val px = x * PANEL_WIDTH
-        val py = y * PANEL_HEIGHT
+        if (!::webView.isInitialized || webView.width <= 0 || webView.height <= 0) return
+
+        val px = x.coerceIn(0f, 1f) * webView.width
+        val py = y.coerceIn(0f, 1f) * webView.height
         val now = android.os.SystemClock.uptimeMillis()
         val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, px, py, 0)
         val up = MotionEvent.obtain(now, now + 55L, MotionEvent.ACTION_UP, px, py, 0)
-        webView.dispatchTouchEvent(down)
-        webView.dispatchTouchEvent(up)
-        down.recycle()
-        up.recycle()
+        try {
+            webView.dispatchTouchEvent(down)
+            webView.dispatchTouchEvent(up)
+        } finally {
+            down.recycle()
+            up.recycle()
+        }
     }
 
     private fun ensureCamera() {
@@ -212,7 +242,7 @@ class ARSpaceActivity : ComponentActivity() {
             headTracker.recenter()
             return true
         }
-        if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_BACK) {
             finish()
             return true
         }
