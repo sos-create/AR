@@ -59,10 +59,14 @@ class StereoSceneView(
         style = Paint.Style.FILL
     }
     private val handGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(55, 60, 245, 205)
+        color = Color.argb(65, 60, 245, 205)
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
+    }
+    private val handHaloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(80, 60, 245, 205)
+        style = Paint.Style.FILL
     }
     private val handJointPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.rgb(115, 255, 224)
@@ -979,10 +983,7 @@ class StereoSceneView(
                     0, 5, 9, 13, 17 -> dp(3.3f)
                     else -> dp(2.5f)
                 }
-                canvas.drawCircle(x, y, radius * 2.0f, handGlowPaint.apply {
-                    style = Paint.Style.FILL
-                    strokeWidth = 0f
-                })
+                canvas.drawCircle(x, y, radius * 2.0f, handHaloPaint)
                 canvas.drawCircle(x, y, radius, if (index in intArrayOf(4, 8, 12, 16, 20)) handTipPaint else handJointPaint)
             }
         }
