@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Size
 import android.view.Surface
@@ -16,6 +18,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 class CameraFeed(
     context: Context,
@@ -27,15 +30,28 @@ class CameraFeed(
 ) {
     private val displayContext = context
     private val appContext = context.applicationContext
+
+    // Camera conversion/rendering must never wait for neural-network inference.
     private val analyzerExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    private val inferenceExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    private val inferenceBusy = AtomicBoolean(false)
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val gestureEngine = HandGestureEngine(appContext, onHandInput, onGestureStatus)
 
     @Volatile
     private var started = false
 
+    @Volatile
+    private var closed = false
+
+    @Volatile
+    private var lastFrameTime = 0L
+
     private var cameraProvider: ProcessCameraProvider? = null
     private var analysis: ImageAnalysis? = null
-    private var lastFrameTime = 0L
+    private var lastFrameErrorTime = 0L
+    private var firstFrameReported = false
+    private var frameWatchdog: Runnable? = null
 
     @Suppress("DEPRECATION")
     private fun displayRotation(): Int {
@@ -48,12 +64,14 @@ class CameraFeed(
     }
 
     fun start() {
-        if (started) return
+        if (started || closed) return
         started = true
+        firstFrameReported = false
+        lastFrameTime = 0L
 
         val future = ProcessCameraProvider.getInstance(appContext)
         future.addListener({
-            if (!started) return@addListener
+            if (!started || closed) return@addListener
             try {
                 val provider = future.get()
                 cameraProvider = provider
@@ -66,57 +84,159 @@ class CameraFeed(
 
                 analyzer.setAnalyzer(analyzerExecutor) { image ->
                     try {
-                        val now = SystemClock.elapsedRealtime()
-                        if (now - lastFrameTime >= 66L) {
-                            lastFrameTime = now
-                            val bitmap = image.toBitmap()
-                            if (bitmap != null) {
-                                // Run inference before publishing the bitmap; the UI may recycle
-                                // an older frame as soon as the next one is posted.
-                                gestureEngine.process(bitmap)
-                                onFrame(bitmap)
+                        if (started && !closed) {
+                            val now = SystemClock.elapsedRealtime()
+                            if (now - lastFrameTime >= 33L) {
+                                val bitmap = image.toBitmap()
+                                if (bitmap != null) {
+                                    lastFrameTime = now
+
+                                    // Publish the camera frame immediately. A slow or failed
+                                    // MediaPipe inference must not freeze the visible background.
+                                    onFrame(bitmap)
+                                    submitInference(bitmap)
+
+                                    if (!firstFrameReported) {
+                                        firstFrameReported = true
+                                        mainHandler.post {
+                                            frameWatchdog?.let(mainHandler::removeCallbacks)
+                                            frameWatchdog = null
+                                            if (started && !closed) {
+                                                onStatus("Камера передаёт изображение")
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     } catch (error: Exception) {
-                        onStatus("Ошибка кадра камеры: " + (error.message ?: "неизвестно"))
+                        val now = SystemClock.elapsedRealtime()
+                        if (now - lastFrameErrorTime >= 2_000L) {
+                            lastFrameErrorTime = now
+                            onStatus("Ошибка кадра камеры: " + (error.message ?: "неизвестно"))
+                        }
                     } finally {
                         image.close()
                     }
                 }
 
-                val selector = if (provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)) {
-                    CameraSelector.DEFAULT_BACK_CAMERA
-                } else {
+                val selectors = listOf(
+                    CameraSelector.DEFAULT_BACK_CAMERA,
                     CameraSelector.DEFAULT_FRONT_CAMERA
+                ).filter { selector ->
+                    runCatching { provider.hasCamera(selector) }.getOrDefault(false)
+                }
+
+                var bound = false
+                var lastBindError: Exception? = null
+                for (selector in selectors) {
+                    try {
+                        provider.unbindAll()
+                        provider.bindToLifecycle(lifecycleOwner, selector, analyzer)
+                        bound = true
+                        lastBindError = null
+                        break
+                    } catch (error: Exception) {
+                        lastBindError = error
+                        runCatching { provider.unbindAll() }
+                    }
+                }
+
+                if (!bound) {
+                    throw lastBindError ?: IllegalStateException("Не найдена доступная камера")
                 }
 
                 analysis = analyzer
-                provider.unbindAll()
-                provider.bindToLifecycle(lifecycleOwner, selector, analyzer)
-                onStatus("Камера работает")
+                onStatus("Камера подключена, ожидаю первый видеокадр…")
+                val bindTime = SystemClock.elapsedRealtime()
+                frameWatchdog?.let(mainHandler::removeCallbacks)
+                frameWatchdog = Runnable {
+                    if (started && !closed && !firstFrameReported && lastFrameTime < bindTime) {
+                        onStatus(
+                            "Камера открыта, но кадры не поступают. Проверь системный переключатель «Доступ к камере»."
+                        )
+                    }
+                }
+                mainHandler.postDelayed(frameWatchdog!!, 2_500L)
             } catch (error: Exception) {
                 started = false
+                analysis?.clearAnalyzer()
+                analysis = null
+                runCatching { cameraProvider?.unbindAll() }
                 onStatus("Не удалось открыть камеру: " + (error.message ?: "ошибка"))
             }
         }, ContextCompat.getMainExecutor(appContext))
     }
 
+    /**
+     * Inference gets its own immutable copy and runs on a separate queue. If an inference
+     * is already running, that frame is skipped instead of accumulating latency or RAM use.
+     */
+    private fun submitInference(displayBitmap: Bitmap) {
+        if (closed || !inferenceBusy.compareAndSet(false, true)) return
+
+        val inferenceBitmap = try {
+            displayBitmap.copy(Bitmap.Config.ARGB_8888, false)
+        } catch (_: Exception) {
+            null
+        }
+
+        if (inferenceBitmap == null) {
+            inferenceBusy.set(false)
+            return
+        }
+
+        try {
+            inferenceExecutor.execute {
+                try {
+                    if (!closed && !inferenceBitmap.isRecycled) {
+                        gestureEngine.process(inferenceBitmap)
+                    }
+                } catch (error: Exception) {
+                    onGestureStatus("Ошибка обработки руки: " + (error.message ?: "неизвестно"))
+                } finally {
+                    if (!inferenceBitmap.isRecycled) inferenceBitmap.recycle()
+                    inferenceBusy.set(false)
+                }
+            }
+        } catch (error: Exception) {
+            if (!inferenceBitmap.isRecycled) inferenceBitmap.recycle()
+            inferenceBusy.set(false)
+        }
+    }
+
     fun stop() {
         started = false
+        frameWatchdog?.let(mainHandler::removeCallbacks)
+        frameWatchdog = null
         analysis?.clearAnalyzer()
         analysis = null
         runCatching { cameraProvider?.unbindAll() }
     }
 
     fun close() {
+        if (closed) return
         stop()
-        // Close MediaPipe after any currently running analyzer frame has completed.
-        // Closing the native recognizer concurrently with recognize() can crash on some devices.
-        runCatching {
-            analyzerExecutor.execute { gestureEngine.close() }
+        closed = true
+
+        // Serialize shutdown after camera analysis and any active inference. This avoids
+        // closing MediaPipe native state while recognizeForVideo() is still executing.
+        try {
+            analyzerExecutor.execute {
+                try {
+                    inferenceExecutor.execute {
+                        runCatching { gestureEngine.close() }
+                        inferenceExecutor.shutdown()
+                    }
+                } catch (_: Exception) {
+                    runCatching { gestureEngine.close() }
+                    inferenceExecutor.shutdown()
+                }
+            }
             analyzerExecutor.shutdown()
-        }.onFailure {
-            gestureEngine.close()
+        } catch (_: Exception) {
+            runCatching { gestureEngine.close() }
+            inferenceExecutor.shutdown()
             analyzerExecutor.shutdown()
         }
     }
