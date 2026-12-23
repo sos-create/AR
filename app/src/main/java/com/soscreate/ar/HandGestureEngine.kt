@@ -216,9 +216,8 @@ class HandGestureEngine(
                 if (wristA != null && wristB != null) {
                     val dx = (wristA.x() - wristB.x()) * bitmap.width
                     val dy = (wristA.y() - wristB.y()) * bitmap.height
-                    (hypot(dx, dy) / min(bitmap.width, bitmap.height).toDouble())
-                        .coerceIn(0.05, 2.0)
-                        .toFloat()
+                    (hypot(dx, dy) / min(bitmap.width, bitmap.height).toFloat())
+                        .coerceIn(0.05f, 2.0f)
                 } else {
                     null
                 }
