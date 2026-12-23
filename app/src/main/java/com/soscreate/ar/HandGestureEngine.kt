@@ -373,10 +373,13 @@ class HandGestureEngine(
 
         val sourceX: Float
         val sourceY: Float
-        if (pinchActive && indexTip != null && thumbTip != null) {
-            sourceX = (indexTip.x() + thumbTip.x()) * 0.5f
-            sourceY = (indexTip.y() + thumbTip.y()) * 0.5f
+        if (pinchActive && thumbTip != null) {
+            // During a pinch, anchor the cursor to the visible thumb tip (not the
+            // midpoint between fingertips), so the virtual click lands where the thumb touches.
+            sourceX = thumbTip.x()
+            sourceY = thumbTip.y()
         } else {
+            // Pointing mode: the index fingertip is the cursor.
             sourceX = indexTip?.x() ?: 0.5f
             sourceY = indexTip?.y() ?: 0.5f
         }
