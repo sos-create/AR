@@ -232,6 +232,7 @@ object SpatialPanelController {
         val savedYaw = pose?.getOrNull(0)?.toFloatOrNull()
         val savedPitch = pose?.getOrNull(1)?.toFloatOrNull()
         val savedScale = pose?.getOrNull(2)?.toFloatOrNull()
+        val savedHeadLocked = pose?.getOrNull(3)?.toBooleanStrictOrNull() ?: false
         val spread = when (currentCount) {
             0 -> 0f
             1 -> 18f
@@ -245,7 +246,8 @@ object SpatialPanelController {
             anchorYaw = savedYaw ?: (pending.headYaw + spread),
             anchorPitch = savedPitch ?: pending.headPitch,
             scale = (savedScale ?: 1f).coerceIn(0.55f, 1.6f),
-            distance = if (currentCount == 0) 2.25f else 2.45f
+            distance = if (currentCount == 0) 2.25f else 2.45f,
+            headLocked = savedHeadLocked
         )
 
         io.execute {
@@ -335,7 +337,7 @@ object SpatialPanelController {
         runtime.window.headLocked = headLocked
         context?.getSharedPreferences("spatial_window_poses", Context.MODE_PRIVATE)
             ?.edit()
-            ?.putString("pose_${runtime.window.packageName}", "$yaw,$pitch,${runtime.window.scale}")
+            ?.putString("pose_${runtime.window.packageName}", "$yaw,$pitch,${runtime.window.scale},$headLocked")
             ?.apply()
         publish()
     }

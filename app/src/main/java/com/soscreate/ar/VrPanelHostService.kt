@@ -43,8 +43,14 @@ class VrPanelHostService : IVrPanelHost.Stub {
                 return -1
             }
             require(surface.isValid) { "Поверхность захвата кадра недействительна" }
-            val flags = FLAG_PUBLIC or FLAG_PRESENTATION or FLAG_OWN_CONTENT_ONLY or
-                FLAG_SUPPORTS_TOUCH or FLAG_TRUSTED
+            var flags = FLAG_PUBLIC or FLAG_PRESENTATION or FLAG_OWN_CONTENT_ONLY or
+                FLAG_SUPPORTS_TOUCH or FLAG_DESTROY_CONTENT_ON_REMOVAL
+            // Android 13 introduced the public/trusted display flags used by Pocket XR.
+            if (Build.VERSION.SDK_INT >= 33) {
+                flags = flags or FLAG_TRUSTED or FLAG_OWN_DISPLAY_GROUP or
+                    FLAG_ALWAYS_UNLOCKED or FLAG_TOUCH_FEEDBACK_DISABLED
+            }
+            if (Build.VERSION.SDK_INT >= 34) flags = flags or FLAG_OWN_FOCUS
             val manager = appContext().getSystemService(DisplayManager::class.java)
                 ?: error("DisplayManager недоступен")
             val virtual = manager.createVirtualDisplay(
@@ -57,6 +63,7 @@ class VrPanelHostService : IVrPanelHost.Stub {
             ) ?: error("Android не создал виртуальный дисплей")
             val displayId = virtual.display.displayId
             displays.put(displayId, virtual)?.release()
+            setImeFallbackPolicy(displayId)
             errorText = ""
             displayId
         } catch (e: Throwable) {
@@ -73,27 +80,28 @@ class VrPanelHostService : IVrPanelHost.Stub {
             require(packageName.matches(Regex("[A-Za-z0-9_.]+"))) { "Некорректный пакет приложения" }
             val fullActivity = if (activityName.startsWith(".")) packageName + activityName else activityName
             require(fullActivity.startsWith(packageName)) { "Некорректное имя Activity" }
-            val intent = Intent(Intent.ACTION_MAIN)
-                .addCategory(Intent.CATEGORY_LAUNCHER)
-                .setComponent(android.content.ComponentName(packageName, fullActivity))
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
-            val options = android.app.ActivityOptions.makeBasic()
-            options.setLaunchDisplayId(displayId)
-            appContext().startActivity(intent, options.toBundle())
-            ""
-        } catch (e: Throwable) {
-            // Compatibility fallback for OEM builds where startActivity from a UserService context is rejected.
-            runCatching {
-                val fullActivity = if (activityName.startsWith(".")) packageName + activityName else activityName
-                val process = Runtime.getRuntime().exec(
-                    arrayOf("/system/bin/am", "start", "--display", displayId.toString(), "-n", "$packageName/$fullActivity")
+
+            // Match the system-shell launch path used by spatial desktop implementations.
+            // This preserves the app's normal task while placing it on the requested display.
+            val process = Runtime.getRuntime().exec(
+                arrayOf(
+                    "/system/bin/am", "start", "--user", "current",
+                    "--display", displayId.toString(),
+                    "-a", Intent.ACTION_MAIN,
+                    "-c", Intent.CATEGORY_LAUNCHER,
+                    "-f", "0x10A00000",
+                    "-n", "$packageName/$fullActivity"
                 )
-                val output = process.inputStream.bufferedReader().use { it.readText() }
-                val exit = process.waitFor()
-                if (exit == 0 && !output.contains("Error:", ignoreCase = true)) "" else output.ifBlank {
-                    "am start завершился с кодом $exit"
-                }
-            }.getOrElse { "${e.javaClass.simpleName}: ${e.message ?: it.message}" }
+            )
+            val stdout = process.inputStream.bufferedReader().use { it.readText() }
+            val stderr = process.errorStream.bufferedReader().use { it.readText() }
+            val exitCode = process.waitFor()
+            val output = (stdout + "\n" + stderr).trim()
+            if (exitCode == 0 && !output.contains("Error:", ignoreCase = true) &&
+                !output.contains("Exception", ignoreCase = true)
+            ) "" else output.ifBlank { "am start завершился с кодом $exitCode" }
+        } catch (e: Throwable) {
+            "${e.javaClass.simpleName}: ${e.message ?: "не удалось запустить приложение на виртуальном дисплее"}"
         }
     }
 
@@ -130,6 +138,29 @@ class VrPanelHostService : IVrPanelHost.Stub {
         }
     }
 
+    private fun setImeFallbackPolicy(displayId: Int) {
+        runCatching {
+            val serviceManager = Class.forName("android.os.ServiceManager")
+            val binder = serviceManager.getDeclaredMethod("getService", String::class.java)
+                .invoke(null, "window") as? android.os.IBinder ?: return
+            val windowManagerClass = Class.forName("android.view.IWindowManager")
+            val stubClass = windowManagerClass.declaredClasses.first { it.simpleName == "Stub" }
+            val windowManager = stubClass.getMethod("asInterface", android.os.IBinder::class.java)
+                .invoke(null, binder)
+            if (Build.VERSION.SDK_INT >= 31) {
+                val method = windowManager.javaClass.methods.firstOrNull {
+                    it.name == "setDisplayImePolicy" && it.parameterTypes.size == 2
+                }
+                method?.invoke(windowManager, displayId, IME_POLICY_FALLBACK_DISPLAY)
+            } else {
+                val method = windowManager.javaClass.methods.firstOrNull {
+                    it.name == "setShouldShowIme" && it.parameterTypes.size == 2
+                }
+                method?.invoke(windowManager, displayId, false)
+            }
+        }
+    }
+
     override fun releaseDisplay(displayId: Int) {
         runCatching { displays.remove(displayId)?.release() }
     }
@@ -144,6 +175,12 @@ class VrPanelHostService : IVrPanelHost.Stub {
         const val FLAG_PRESENTATION = 1 shl 1
         const val FLAG_OWN_CONTENT_ONLY = 1 shl 3
         const val FLAG_SUPPORTS_TOUCH = 1 shl 6
+        const val FLAG_DESTROY_CONTENT_ON_REMOVAL = 1 shl 8
         const val FLAG_TRUSTED = 1 shl 10
+        const val FLAG_OWN_DISPLAY_GROUP = 1 shl 11
+        const val FLAG_ALWAYS_UNLOCKED = 1 shl 12
+        const val FLAG_TOUCH_FEEDBACK_DISABLED = 1 shl 13
+        const val FLAG_OWN_FOCUS = 1 shl 14
+        const val IME_POLICY_FALLBACK_DISPLAY = 1
     }
 }
