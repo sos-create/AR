@@ -1,14 +1,14 @@
 package com.soscreate.ar
 
 /**
- * Two short index-to-thumb taps make a click. A sustained second pinch is
- * reserved for gesture 3 (grabbing/moving a virtual window); it is not needed
- * to generate a click. Releasing/loss of tracking always releases a grab.
+ * Two short index-to-thumb taps make a click. The second contact becomes a
+ * grab only after being held for two seconds. The first tap expires after
+ * three seconds. Tracking loss always releases an active grab.
  */
 class PinchButtonController(
-    private val firstTapMaxMs: Long = 300L,
-    private val doubleTapWindowMs: Long = 420L,
-    private val holdThresholdMs: Long = 260L
+    private val firstTapMaxMs: Long = 450L,
+    private val doubleTapWindowMs: Long = 3_000L,
+    private val holdThresholdMs: Long = 2_000L
 ) {
     enum class Signal { NONE, CLICK, DOWN, UP }
     private enum class Stage { IDLE, FIRST_CONTACT, WAIT_SECOND, SECOND_CONTACT, HELD }
@@ -44,7 +44,7 @@ class PinchButtonController(
             }
 
             Stage.WAIT_SECOND -> {
-                if (nowMs - firstReleasedAt > doubleTapWindowMs) {
+                if (nowMs - firstReleasedAt >= doubleTapWindowMs) {
                     reset()
                     if (contact) {
                         stage = Stage.FIRST_CONTACT
