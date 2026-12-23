@@ -195,22 +195,37 @@ class HandGestureEngine(
                     score
                 }
             } ?: 0
-            val firstHand = hands[activeHandIndex]
+
+            // A pinch may be made with either hand. Do not bind it only to the hand
+            // whose canned gesture label happens to have the highest classifier score.
+            val pinchCandidate = hands.mapIndexedNotNull { index, hand ->
+                val indexLandmark = hand.getOrNull(8)
+                val thumbLandmark = hand.getOrNull(4)
+                if (indexLandmark == null || thumbLandmark == null) {
+                    null
+                } else {
+                    val dx = (indexLandmark.x() - thumbLandmark.x()) * bitmap.width
+                    val dy = (indexLandmark.y() - thumbLandmark.y()) * bitmap.height
+                    val distance = hypot(dx, dy) / min(bitmap.width, bitmap.height).toFloat()
+                    index to distance
+                }
+            }.minByOrNull { it.second }
+
+            pinchActive = pinchCandidate?.let {
+                HandGestureLogic.isPinching(it.second, pinchActive)
+            } ?: false
+
+            val pointerHandIndex = if (pinchActive) {
+                pinchCandidate?.first ?: activeHandIndex
+            } else {
+                activeHandIndex
+            }
+            val firstHand = hands[pointerHandIndex]
             val indexTip = firstHand.getOrNull(8)
-            val thumbTip = firstHand.getOrNull(4)
 
             val sourceX = indexTip?.x() ?: 0.5f
             val sourceY = indexTip?.y() ?: 0.5f
             val (cursorX, cursorY) = mapToVisibleCrop(bitmap, sourceX, sourceY)
-
-            if (indexTip != null && thumbTip != null) {
-                val dx = (indexTip.x() - thumbTip.x()) * bitmap.width
-                val dy = (indexTip.y() - thumbTip.y()) * bitmap.height
-                val distance = hypot(dx, dy) / min(bitmap.width, bitmap.height).toFloat()
-                pinchActive = HandGestureLogic.isPinching(distance, pinchActive)
-            } else {
-                pinchActive = false
-            }
 
             val firstCategory = categories.getOrNull(activeHandIndex)?.firstOrNull()
             val categoryName = firstCategory?.categoryName().orEmpty()
