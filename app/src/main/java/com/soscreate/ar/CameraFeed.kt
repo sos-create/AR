@@ -22,12 +22,13 @@ class CameraFeed(
     private val lifecycleOwner: LifecycleOwner,
     private val onFrame: (Bitmap) -> Unit,
     private val onHandInput: (HandInput) -> Unit,
-    private val onStatus: (String) -> Unit
+    private val onStatus: (String) -> Unit,
+    private val onGestureStatus: (String) -> Unit
 ) {
     private val displayContext = context
     private val appContext = context.applicationContext
     private val analyzerExecutor: ExecutorService = Executors.newSingleThreadExecutor()
-    private val gestureEngine = HandGestureEngine(appContext, onHandInput, onStatus)
+    private val gestureEngine = HandGestureEngine(appContext, onHandInput, onGestureStatus)
 
     @Volatile
     private var started = false
