@@ -1860,7 +1860,7 @@ class StereoSceneView(
         val browserKeyboardVisible = sceneKind == SceneKind.SPACE &&
             panelFrame != null && spatialKeyboard?.displayId == BROWSER_KEYBOARD_DISPLAY_ID
         // Keep the browser in the upper field while typing; the keyboard owns the lower/central field.
-        val panelFitScale = if (browserKeyboardVisible) 0.68f else 1f
+        val panelFitScale = if (browserKeyboardVisible) 0.58f else 1f
         val panelWidth = eye.width() * 0.94f * panelScale * panelFitScale
         val panelHeight = panelWidth * 9f / 16f
         val headLocked = ARSettings.isPanelHeadLocked(context)
@@ -1871,7 +1871,7 @@ class StereoSceneView(
                 browserAnchorX, browserAnchorY, browserAnchorZ, panelScale * 1.55f * panelFitScale, leftEye
             )
             val stereoShift = if (leftEye) -dp(1f) else dp(1f)
-            val verticalOffset = if (browserKeyboardVisible) -eye.height() * 0.31f else 0f
+            val verticalOffset = if (browserKeyboardVisible) -eye.height() * 0.42f else 0f
             return RectF(
                 rect.left + panelOffsetX + stereoShift,
                 rect.top + panelOffsetY + verticalOffset,
@@ -1887,7 +1887,7 @@ class StereoSceneView(
         )
         val stereoShift = if (leftEye) -dp(1f) else dp(1f)
         val centerX = eye.left + projection.x + panelOffsetX + stereoShift
-        val verticalOffset = if (browserKeyboardVisible) -eye.height() * 0.31f else 0f
+        val verticalOffset = if (browserKeyboardVisible) -eye.height() * 0.42f else 0f
         val centerY = eye.top + projection.y + panelOffsetY + verticalOffset
         return RectF(centerX - panelWidth / 2f, centerY - panelHeight / 2f,
             centerX + panelWidth / 2f, centerY + panelHeight / 2f)
