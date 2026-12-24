@@ -288,6 +288,8 @@ class VrPanelHostService : IVrPanelHost.Stub {
     }
 
     private fun setImeFallbackPolicy(displayId: Int) {
+        // Keep IME_POLICY_LOCAL: DISPLAY_IME_POLICY_HIDE also prevents Android from creating
+        // the InputConnection. VrKeyboardService hides only its own view, while AR draws the keybed.
         runCatching {
             val serviceManager = Class.forName("android.os.ServiceManager")
             val binder = serviceManager.getDeclaredMethod("getService", String::class.java)
@@ -332,8 +334,6 @@ class VrPanelHostService : IVrPanelHost.Stub {
         const val FLAG_ALWAYS_UNLOCKED = 1 shl 12
         const val FLAG_TOUCH_FEEDBACK_DISABLED = 1 shl 13
         const val FLAG_OWN_FOCUS = 1 shl 14
-        const val IME_POLICY_FALLBACK_DISPLAY = 1
         const val IME_POLICY_LOCAL = 0
-        const val IME_POLICY_HIDE = 2
     }
 }

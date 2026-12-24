@@ -55,14 +55,14 @@ class HandGestureLogicTest {
     }
 
     @Test
-    fun thumbContactCursorExtendsPastLandmarkTowardThePhysicalTip() {
+    fun thumbContactCursorMovesCloserToTheOuterEndOfTheThumb() {
         val point = HandGestureLogic.extendThumbTip(
             tip = HandPoint(0.50f, 0.40f, 0.02f),
             previousJoint = HandPoint(0.40f, 0.50f, 0.00f)
         )
-        assertEquals(0.522f, point.x, 0.0001f)
-        assertEquals(0.378f, point.y, 0.0001f)
-        assertEquals(0.0244f, point.z, 0.0001f)
+        assertEquals(0.542f, point.x, 0.0001f)
+        assertEquals(0.358f, point.y, 0.0001f)
+        assertEquals(0.0284f, point.z, 0.0001f)
     }
 
     @Test

@@ -49,7 +49,7 @@ class VrKeyboardService : InputMethodService() {
          */
         fun routeHandInput(input: HandInput): Boolean {
             val service = activeService ?: return false
-            if (!service.inputViewVisible) return false
+            if (!service.inputSessionActive) return false
             return service.keyboardView?.routeHandInput(input) ?: false
         }
 
@@ -62,7 +62,7 @@ class VrKeyboardService : InputMethodService() {
 
     private var keyboardView: VrKeyboardView? = null
     @Volatile
-    private var inputViewVisible = false
+    private var inputSessionActive = false
 
     override fun onCreate() {
         super.onCreate()
@@ -70,9 +70,9 @@ class VrKeyboardService : InputMethodService() {
     }
 
     override fun onCreateInputView(): View {
-        // The visible keyboard is rendered by StereoSceneView as a spatial panel.
-        // This 1 px transparent IME surface keeps a standard InputConnection attached
-        // to the focused virtual-display editor without painting a keyboard on the phone.
+        // Android's IME remains the text-input bridge, but its own view must never be shown.
+        // StereoSceneView draws the only visible keyboard as a separate spatial panel.
+        // onEvaluateInputViewShown() suppresses this placeholder while InputConnection stays active.
         return View(this).apply {
             alpha = 0f
             minimumWidth = 1
@@ -101,31 +101,46 @@ class VrKeyboardService : InputMethodService() {
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
+        // InputConnection is active from this callback even though the IME view is suppressed.
+        inputSessionActive = attribute != null
+        publishVisibility(inputSessionActive)
         keyboardView?.invalidate()
     }
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
-        inputViewVisible = true
-        publishVisibility(true)
+        inputSessionActive = info != null
+        publishVisibility(inputSessionActive)
         keyboardView?.invalidate()
     }
 
-    override fun onFinishInputView(finishingInput: Boolean) {
-        inputViewVisible = false
+    override fun onFinishInput() {
+        inputSessionActive = false
         publishVisibility(false)
+        keyboardView?.clearPointer()
+        super.onFinishInput()
+    }
+
+    override fun onFinishInputView(finishingInput: Boolean) {
+        // The in-space keyboard follows editor focus, not the visibility of the system IME window.
         keyboardView?.clearPointer()
         super.onFinishInputView(finishingInput)
     }
 
     override fun onWindowHidden() {
-        inputViewVisible = false
-        publishVisibility(false)
+        // Do not hide the spatial keybed merely because Android hid its intentionally empty IME window.
         keyboardView?.clearPointer()
         super.onWindowHidden()
     }
 
     override fun onEvaluateFullscreenMode(): Boolean = false
+
+    override fun onEvaluateInputViewShown(): Boolean {
+        // Call the platform implementation, then suppress its visible keyboard area.
+        // The focused editor still has an InputConnection; the keybed is drawn by StereoSceneView.
+        super.onEvaluateInputViewShown()
+        return false
+    }
 
     internal fun commitKey(key: VrKeyAction, value: String = "") {
         val connection: InputConnection = currentInputConnection ?: return
@@ -154,7 +169,7 @@ class VrKeyboardService : InputMethodService() {
     }
 
     override fun onDestroy() {
-        inputViewVisible = false
+        inputSessionActive = false
         publishVisibility(false)
         if (activeService === this) activeService = null
         keyboardView = null
