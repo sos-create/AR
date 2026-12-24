@@ -430,44 +430,27 @@ class ARSpaceActivity : ComponentActivity(), ARTrackingRuntime.Listener {
 
     @Suppress("DEPRECATION")
     private fun ensureHandTracking() {
-        if (trackingRequestStarted) return
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.CAMERA), CAMERA_PERMISSION_REQUEST)
             return
         }
+        if (trackingRequestStarted) return
+
+        // Windows remain screen-fixed. Do not start ARCore's world-orientation fusion:
+        // the only head-motion sensor is the separate pitch tracker, enabled by the
+        // spatial keyboard callback and unregistered again when that keyboard closes.
         val rotation = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
             display?.rotation ?: android.view.Surface.ROTATION_0
         } else {
             (getSystemService(android.content.Context.WINDOW_SERVICE) as android.view.WindowManager)
                 .defaultDisplay.rotation
         }
-        val availability = runCatching { com.google.ar.core.ArCoreApk.getInstance().checkAvailability(this) }
-            .getOrNull()
-        if (availability?.isTransient == true) {
-            handler.postDelayed({ ensureHandTracking() }, 650L)
-            return
-        }
-        if (availability?.isSupported == true) {
-            try {
-                val installStatus = com.google.ar.core.ArCoreApk.getInstance()
-                    .requestInstall(this, !arCoreInstallRequested)
-                if (installStatus == com.google.ar.core.ArCoreApk.InstallStatus.INSTALL_REQUESTED) {
-                    arCoreInstallRequested = true
-                    scene.setCameraStatus("Android предлагает установить системный AR-компонент. После возврата AR Headset продолжит запуск автоматически.")
-                    return
-                }
-                trackingRequestStarted = true
-                ARTrackingRuntime.start(this, rotation, useArCore = true)
-                return
-            } catch (error: Throwable) {
-                scene.setCameraStatus("ARCore недоступен: ${error.message ?: "ошибка"} · использую 3DoF")
-            }
-        } else {
-            scene.setCameraStatus("На этом устройстве ARCore недоступен · экран будет закреплён по ориентации 3DoF, без компенсации перемещения")
-        }
         trackingRequestStarted = true
         runCatching { ARTrackingRuntime.start(this, rotation, useArCore = false) }
-            .onFailure { scene.setCameraStatus("Не удалось запустить службу отслеживания: ${it.message}") }
+            .onFailure {
+                trackingRequestStarted = false
+                scene.setCameraStatus("Не удалось запустить отслеживание рук: ${it.message}")
+            }
     }
 
     override fun onTrackingFrame(bitmap: Bitmap) {
