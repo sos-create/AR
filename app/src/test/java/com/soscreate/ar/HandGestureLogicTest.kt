@@ -123,9 +123,8 @@ class HandGestureLogicTest {
         // Two separated frames are not enough to arm another click.
         repeat(2) { assertFalse(controller.update(contactPose = false)) }
         assertFalse(controller.update(contactPose = true))
-        assertFalse(controller.update(contactPose = false))
-        assertFalse(controller.update(contactPose = true))
-        assertFalse(controller.update(contactPose = false))
+        // Three continuous released frames re-arm it.
+        repeat(3) { assertFalse(controller.update(contactPose = false)) }
         assertFalse(controller.update(contactPose = true))
         assertTrue(controller.update(contactPose = true))
     }
