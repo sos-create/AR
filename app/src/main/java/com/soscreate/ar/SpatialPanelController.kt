@@ -66,6 +66,7 @@ object SpatialPanelController {
         cameraPose: WorldCameraPose? = null,
         onStatus: (String) -> Unit
     ) {
+        context = activity.applicationContext
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             onStatus("Окна без ADB поддерживаются начиная с Android 11")
             return
