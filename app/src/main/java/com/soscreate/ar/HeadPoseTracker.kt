@@ -224,53 +224,6 @@ class HeadPoseTracker(
         publishPose(timestamp)
     }
 
-    private fun updateFiltered(
-        targetYaw: Float,
-        targetPitch: Float,
-        targetRoll: Float,
-        timestamp: Long,
-        alreadyFiltered: Boolean = false
-    ) {
-        val previous = lastTimestamp
-        lastTimestamp = timestamp
-
-        if (!initialized || previous == 0L) {
-            filteredYaw = targetYaw
-            filteredPitch = targetPitch
-            filteredRoll = targetRoll
-            baseYaw = filteredYaw
-            basePitch = filteredPitch
-            initialized = true
-            publishPose(timestamp)
-            return
-        }
-
-        val dt = ((timestamp - previous).toDouble() / 1_000_000_000.0)
-            .coerceIn(0.001, 0.08).toFloat()
-        val alpha = if (alreadyFiltered) {
-            0.28f
-        } else {
-            (dt / (SMOOTHING_SECONDS + dt)).coerceIn(0.04f, 0.42f)
-        }
-
-        // Suppress sensor micro-jitter and cap impossible one-frame jumps before
-        // applying the time-based low-pass. This keeps world-anchored panels steady
-        // when the phone/headset is resting or being tilted only slightly.
-        val yawDelta = HeadPoseStability.stabilizeDelta(
-            shortestAngle(targetYaw - filteredYaw), dt
-        )
-        val pitchDelta = HeadPoseStability.stabilizeDelta(
-            targetPitch - filteredPitch, dt
-        )
-        val rollDelta = HeadPoseStability.stabilizeDelta(
-            shortestAngle(targetRoll - filteredRoll), dt
-        )
-        filteredYaw = normalizeAngle(filteredYaw + yawDelta * alpha)
-        filteredPitch += pitchDelta * alpha
-        filteredRoll = normalizeAngle(filteredRoll + rollDelta * alpha)
-        publishPose(timestamp)
-    }
-
     private fun publishPose(timestampNs: Long) {
         // Only pitch is exposed. Horizontal rotation and roll are intentionally discarded.
         yaw = 0f
