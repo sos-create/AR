@@ -20,6 +20,7 @@ object ARSettings {
     private const val KEY_PANEL_HEAD_LOCKED = "panel_head_locked"
     private const val KEY_AIM_YAW_OFFSET = "aim_yaw_offset"
     private const val KEY_AIM_PITCH_OFFSET = "aim_pitch_offset"
+    private const val KEY_KEYBOARD_PITCH_SENSITIVITY = "keyboard_pitch_sensitivity"
 
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -75,6 +76,15 @@ object ARSettings {
 
     fun setAimPitchOffset(context: Context, value: Float) {
         prefs(context).edit().putFloat(KEY_AIM_PITCH_OFFSET, value.coerceIn(-12f, 12f)).apply()
+    }
+
+    fun keyboardPitchSensitivity(context: Context): Float =
+        prefs(context).getFloat(KEY_KEYBOARD_PITCH_SENSITIVITY, 1.0f).coerceIn(0.35f, 2.0f)
+
+    fun setKeyboardPitchSensitivity(context: Context, value: Float) {
+        prefs(context).edit()
+            .putFloat(KEY_KEYBOARD_PITCH_SENSITIVITY, value.coerceIn(0.35f, 2.0f))
+            .apply()
     }
 
     fun backgroundUri(context: Context): String? =
