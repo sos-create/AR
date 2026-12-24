@@ -11,8 +11,8 @@ android {
         applicationId = "com.soscreate.ar"
         minSdk = 26
         targetSdk = 36
-        versionCode = 32
-        versionName = "1.20.0"
+        versionCode = 33
+        versionName = "1.20.1"
     }
 
     buildTypes {
