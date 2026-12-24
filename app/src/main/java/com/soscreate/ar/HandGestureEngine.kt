@@ -101,9 +101,9 @@ class HandGestureEngine(
                 )
                 .setRunningMode(RunningMode.VIDEO)
                 .setNumHands(2)
-                .setMinHandDetectionConfidence(0.42f)
-                .setMinHandPresenceConfidence(0.42f)
-                .setMinTrackingConfidence(0.45f)
+                .setMinHandDetectionConfidence(0.34f)
+                .setMinHandPresenceConfidence(0.36f)
+                .setMinTrackingConfidence(0.40f)
                 .build()
 
             val created = GestureRecognizer.createFromOptions(appContext, options)
@@ -373,7 +373,7 @@ class HandGestureEngine(
         val mediaPipePrediction = mediaPipeGesture.takeIf { it.isNotBlank() }
             ?.let { GesturePrediction(it, categoryScore.coerceIn(0f, 1f)) }
         val prediction = when {
-            landmarkPrediction != null && landmarkPrediction.confidence >= 0.56f -> landmarkPrediction
+            landmarkPrediction != null && landmarkPrediction.confidence >= 0.50f -> landmarkPrediction
             mediaPipePrediction != null -> mediaPipePrediction
             else -> landmarkPrediction
         }
@@ -398,9 +398,11 @@ class HandGestureEngine(
             )
         }
 
-        val twoHandSpread = if (hands.size >= 2 && allowActions) {
-            val wristA = hands[0].firstOrNull()
-            val wristB = hands[1].firstOrNull()
+        // Both detected hands participate in two-hand scaling even when the owner profile
+        // selects only one hand as the pointer. The profile must not disable the second hand.
+        val twoHandSpread = if (rawHands.size >= 2 && allowActions) {
+            val wristA = rawHands[0].firstOrNull()
+            val wristB = rawHands[1].firstOrNull()
             if (wristA != null && wristB != null) {
                 val dx = (wristA.x() - wristB.x()) * bitmap.width
                 val dy = (wristA.y() - wristB.y()) * bitmap.height
@@ -459,7 +461,7 @@ class HandGestureEngine(
                 gesture = gesture,
                 pinch = pinchActive,
                 twoHandSpread = twoHandSpread,
-                handCount = hands.size.coerceAtMost(2),
+                handCount = rawHands.size.coerceAtMost(2),
                 confidence = gestureConfidence,
                 landmarks = debugLandmarks,
                 buttonSignal = buttonSignal.name,

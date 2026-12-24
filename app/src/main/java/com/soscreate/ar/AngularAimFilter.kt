@@ -14,13 +14,13 @@ data class WorldAim(val yaw: Float, val pitch: Float)
  * an isolated impossible jump is held for one frame and only accepted when the next frame agrees.
  */
 class AngularAimFilter(
-    private val minCutoffHz: Float = 1.2f,
-    private val beta: Float = 1.5f,
-    private val derivativeCutoffHz: Float = 2f,
-    private val speedFloorDegreesPerSecond: Float = 7f,
-    private val deadZoneDegrees: Float = 0.28f,
-    private val outlierJumpDegrees: Float = 24f,
-    private val releaseZoneMs: Long = 42L
+    private val minCutoffHz: Float = 2.0f,
+    private val beta: Float = 1.6f,
+    private val derivativeCutoffHz: Float = 2.2f,
+    private val speedFloorDegreesPerSecond: Float = 3f,
+    private val deadZoneDegrees: Float = 0.14f,
+    private val outlierJumpDegrees: Float = 36f,
+    private val releaseZoneMs: Long = 32L
 ) {
     private var primed = false
     private var lastTimeMs = 0L

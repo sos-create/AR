@@ -6,6 +6,8 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
 import android.os.SystemClock
 import android.view.Surface
 import android.view.WindowManager
@@ -29,6 +31,8 @@ class HeadPoseTracker(
     private val orientation = FloatArray(3)
     private val poseHistory = ArrayDeque<TimedPose>()
 
+    private var sensorThread: HandlerThread? = null
+    private var sensorHandler: Handler? = null
     private var initialized = false
     private var baseYaw = 0f
     private var basePitch = 0f
@@ -89,18 +93,22 @@ class HeadPoseTracker(
 
     fun start() {
         manager.unregisterListener(this)
+        sensorThread?.quitSafely()
+        sensorThread = HandlerThread("AR-HeadPose-Sensors").apply { start() }
+        sensorHandler = Handler(sensorThread!!.looper)
         initialized = false
         lastTimestamp = 0L
         synchronized(this) { poseHistory.clear() }
         usingGyroscopeFallback = rotationVector == null
+        val handler = sensorHandler
         val primary = rotationVector ?: gyroscope
         val registered = primary?.let {
-            manager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
+            manager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME, handler)
         } ?: false
 
         if (!registered && primary != gyroscope && gyroscope != null) {
             usingGyroscopeFallback = true
-            manager.registerListener(this, gyroscope, SensorManager.SENSOR_DELAY_GAME)
+            manager.registerListener(this, gyroscope, SensorManager.SENSOR_DELAY_GAME, handler)
         } else if (!registered) {
             onPose(0f, 0f, 0f)
             addPose(SystemClock.elapsedRealtime())
@@ -109,6 +117,9 @@ class HeadPoseTracker(
 
     fun stop() {
         manager.unregisterListener(this)
+        sensorThread?.quitSafely()
+        sensorThread = null
+        sensorHandler = null
         lastTimestamp = 0L
     }
 

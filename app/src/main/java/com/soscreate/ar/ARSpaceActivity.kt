@@ -32,8 +32,8 @@ class ARSpaceActivity : ComponentActivity(), ARTrackingRuntime.Listener {
         const val EXTRA_URL = "ar_space_url"
         const val EXTRA_APP_PACKAGE = "ar_space_app_package"
         private const val CAMERA_PERMISSION_REQUEST = 702
-        private const val PANEL_WIDTH = 1280
-        private const val PANEL_HEIGHT = 720
+        private const val PANEL_WIDTH = 960
+        private const val PANEL_HEIGHT = 540
     }
 
     private lateinit var root: FrameLayout
@@ -78,8 +78,16 @@ class ARSpaceActivity : ComponentActivity(), ARTrackingRuntime.Listener {
             settings.mediaPlaybackRequiresUserGesture = true
             webChromeClient = WebChromeClient()
             webViewClient = object : WebViewClient() {
+                override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                    if (browserVisible) scene.setBrowserKeyboardVisible(true)
+                }
+
                 override fun onPageFinished(view: WebView?, url: String?) {
-                    if (browserVisible) scheduleSnapshot()
+                    if (browserVisible) {
+                        // Keep the keybed visible while browsing ordinary pages as well as search.
+                        scene.setBrowserKeyboardVisible(true)
+                        scheduleSnapshot()
+                    }
                 }
             }
         }
@@ -190,7 +198,10 @@ class ARSpaceActivity : ComponentActivity(), ARTrackingRuntime.Listener {
         super.onResume()
         webView.onResume()
         ensureHandTracking()
-        if (browserVisible) scheduleSnapshot()
+        if (browserVisible) {
+            scene.setBrowserKeyboardVisible(true)
+            scheduleSnapshot()
+        }
     }
 
     override fun onPause() {
@@ -223,7 +234,7 @@ class ARSpaceActivity : ComponentActivity(), ARTrackingRuntime.Listener {
             override fun run() {
                 if (isFinishing || isDestroyed) return
                 capturePanel()
-                handler.postDelayed(this, 140L)
+                handler.postDelayed(this, 33L)
             }
         }
         captureRunnable = task

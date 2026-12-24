@@ -66,6 +66,7 @@ class ArCoreCameraFeed(
     private var lastFrameTimeMs = 0L
     private var lastImageTimestampNs = 0L
     private var lastStatusTimeMs = 0L
+    private var inferenceFrameCounter = 0
 
     fun start() {
         if (running || closed) return
@@ -112,10 +113,12 @@ class ArCoreCameraFeed(
                 depthSensorUsage = EnumSet.of(CameraConfig.DepthSensorUsage.DO_NOT_USE)
             }
             val candidates = current.getSupportedCameraConfigs(filter)
-            val chosen = candidates.minByOrNull { config ->
-                val size = config.imageSize
-                abs(size.width * size.height - 480 * 360)
-            }
+            // Prefer the smallest 30 FPS camera stream. Picking a large 720p/1080p
+            // stream and converting every pixel to RGB was overheating mid-range phones.
+            val chosen = candidates
+                .filter { it.imageSize.width >= 240 && it.imageSize.height >= 180 }
+                .minByOrNull { it.imageSize.width.toLong() * it.imageSize.height.toLong() }
+                ?: candidates.minByOrNull { it.imageSize.width.toLong() * it.imageSize.height.toLong() }
             if (chosen != null) current.cameraConfig = chosen
 
             val config = Config(current).apply {
@@ -156,7 +159,7 @@ class ArCoreCameraFeed(
                     reportStatus("ARCore ищет детали комнаты · держи в кадре текстуры и края объектов")
                 }
 
-                if (nowMs - lastFrameTimeMs >= 40L) {
+                if (nowMs - lastFrameTimeMs >= 33L) {
                     val image = runCatching { frame.acquireCameraImage() }.getOrNull()
                     if (image != null) {
                         val bitmap = image.use { toBitmap(it) }
@@ -188,8 +191,11 @@ class ArCoreCameraFeed(
     }
 
     private fun submitInference(bitmap: Bitmap, capturedAtMs: Long) {
+        // Render camera at 30 FPS; run hand inference on two of every three frames.
+        inferenceFrameCounter++
+        if (inferenceFrameCounter % 3 == 0) return
         if (closed || !inferenceBusy.compareAndSet(false, true)) return
-        val copy = runCatching { bitmap.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull()
+        val copy = HandInferenceFrame.copyForModel(bitmap)
         if (copy == null) {
             inferenceBusy.set(false)
             return
@@ -225,17 +231,22 @@ class ArCoreCameraFeed(
         val yBase = y.position()
         val uBase = u.position()
         val vBase = v.position()
-        val pixels = IntArray(width * height)
+        val sampleStep = maxOf(1, kotlin.math.ceil(maxOf(width, height) / 480f).toInt())
+        val outputWidth = (width + sampleStep - 1) / sampleStep
+        val outputHeight = (height + sampleStep - 1) / sampleStep
+        val pixels = IntArray(outputWidth * outputHeight)
         var output = 0
-        for (row in 0 until height) {
-            val yRow = yBase + row * yPlane.rowStride
-            val chromaRow = row / 2
+        for (row in 0 until outputHeight) {
+            val sourceRow = row * sampleStep
+            val yRow = yBase + sourceRow * yPlane.rowStride
+            val chromaRow = sourceRow / 2
             val uRow = uBase + chromaRow * uPlane.rowStride
             val vRow = vBase + chromaRow * vPlane.rowStride
-            for (column in 0 until width) {
-                val luminance = (((y.get(yRow + column * yPlane.pixelStride).toInt() and 0xFF) - 16)
+            for (column in 0 until outputWidth) {
+                val sourceColumn = column * sampleStep
+                val luminance = (((y.get(yRow + sourceColumn * yPlane.pixelStride).toInt() and 0xFF) - 16)
                     .coerceAtLeast(0)) * 298
-                val chromaColumn = column / 2
+                val chromaColumn = sourceColumn / 2
                 val uu = (u.get(uRow + chromaColumn * uPlane.pixelStride).toInt() and 0xFF) - 128
                 val vv = (v.get(vRow + chromaColumn * vPlane.pixelStride).toInt() and 0xFF) - 128
                 val red = ((luminance + 409 * vv + 128) shr 8).coerceIn(0, 255)
@@ -244,8 +255,8 @@ class ArCoreCameraFeed(
                 pixels[output++] = (0xFF shl 24) or (red shl 16) or (green shl 8) or blue
             }
         }
-        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        bitmap.setPixels(pixels, 0, width, 0, 0, width, height)
+        val bitmap = Bitmap.createBitmap(outputWidth, outputHeight, Bitmap.Config.ARGB_8888)
+        bitmap.setPixels(pixels, 0, outputWidth, 0, 0, outputWidth, outputHeight)
         val rotation = cameraRotationDegrees()
         if (rotation == 0) return bitmap
         val rotated = Bitmap.createBitmap(

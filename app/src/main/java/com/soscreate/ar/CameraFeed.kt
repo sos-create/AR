@@ -37,6 +37,7 @@ class CameraFeed(
     private val analyzerExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val inferenceExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val inferenceBusy = AtomicBoolean(false)
+    private var inferenceFrameCounter = 0
     private val mainHandler = Handler(Looper.getMainLooper())
     private val gestureEngine = HandGestureEngine(appContext, onHandInput, onGestureStatus, headPoseAt)
 
@@ -80,7 +81,7 @@ class CameraFeed(
                 cameraProvider = provider
 
                 val analyzer = ImageAnalysis.Builder()
-                    .setTargetResolution(Size(480, 360))
+                    .setTargetResolution(Size(320, 240))
                     .setTargetRotation(displayRotation())
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .build()
@@ -89,7 +90,7 @@ class CameraFeed(
                     try {
                         if (started && !closed) {
                             val now = SystemClock.elapsedRealtime()
-                            if (now - lastFrameTime >= 40L) {
+                            if (now - lastFrameTime >= 33L) {
                                 val bitmap = image.toBitmap()
                                 if (bitmap != null) {
                                     lastFrameTime = now
@@ -196,11 +197,11 @@ class CameraFeed(
     private fun submitInference(displayBitmap: Bitmap, capturedAtMs: Long) {
         if (closed || !inferenceBusy.compareAndSet(false, true)) return
 
-        val inferenceBitmap = try {
-            displayBitmap.copy(Bitmap.Config.ARGB_8888, false)
-        } catch (_: Exception) {
-            null
-        }
+        // Keep the stereo camera feed at 30 FPS, but run the heavier hand model at
+        // approximately 20 FPS on a smaller image. Skipped frames are never queued.
+        inferenceFrameCounter++
+        if (inferenceFrameCounter % 3 == 0) return
+        val inferenceBitmap = HandInferenceFrame.copyForModel(displayBitmap)
 
         if (inferenceBitmap == null) {
             inferenceBusy.set(false)
@@ -290,18 +291,27 @@ class CameraFeed(
         val uPixelStride = uPlane.pixelStride
         val vPixelStride = vPlane.pixelStride
 
-        val colors = IntArray(frameWidth * frameHeight)
+        // Sample only what is needed for the headset feed. Some camera HALs ignore the
+        // requested 320x240 size and still return 640x480 or larger YUV buffers.
+        val sampleStep = maxOf(1, kotlin.math.ceil(
+            maxOf(frameWidth, frameHeight) / 480f
+        ).toInt())
+        val outputWidth = (frameWidth + sampleStep - 1) / sampleStep
+        val outputHeight = (frameHeight + sampleStep - 1) / sampleStep
+        val colors = IntArray(outputWidth * outputHeight)
         var output = 0
 
-        for (row in 0 until frameHeight) {
-            val yRow = yBase + row * yRowStride
-            val chromaRow = row / 2
+        for (row in 0 until outputHeight) {
+            val sourceRow = row * sampleStep
+            val yRow = yBase + sourceRow * yRowStride
+            val chromaRow = sourceRow / 2
             val uRow = uBase + chromaRow * uRowStride
             val vRow = vBase + chromaRow * vRowStride
 
-            for (column in 0 until frameWidth) {
-                val y = (yBuffer.get(yRow + column * yPixelStride).toInt() and 0xFF) - 16
-                val chromaColumn = column / 2
+            for (column in 0 until outputWidth) {
+                val sourceColumn = column * sampleStep
+                val y = (yBuffer.get(yRow + sourceColumn * yPixelStride).toInt() and 0xFF) - 16
+                val chromaColumn = sourceColumn / 2
                 val u = (uBuffer.get(uRow + chromaColumn * uPixelStride).toInt() and 0xFF) - 128
                 val v = (vBuffer.get(vRow + chromaColumn * vPixelStride).toInt() and 0xFF) - 128
 
@@ -313,8 +323,8 @@ class CameraFeed(
             }
         }
 
-        val bitmap = Bitmap.createBitmap(frameWidth, frameHeight, Bitmap.Config.ARGB_8888)
-        bitmap.setPixels(colors, 0, frameWidth, 0, 0, frameWidth, frameHeight)
+        val bitmap = Bitmap.createBitmap(outputWidth, outputHeight, Bitmap.Config.ARGB_8888)
+        bitmap.setPixels(colors, 0, outputWidth, 0, 0, outputWidth, outputHeight)
 
         val rotation = imageInfo.rotationDegrees
         if (rotation == 0) return bitmap

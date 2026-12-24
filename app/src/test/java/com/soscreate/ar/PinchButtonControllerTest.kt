@@ -41,6 +41,14 @@ class PinchButtonControllerTest {
     }
 
     @Test
+    fun oneSustainedPinchStartsWindowGrabQuickly() {
+        val controller = PinchButtonController()
+        assertEquals(PinchButtonController.Signal.NONE, controller.update(true, true, 100L))
+        assertEquals(PinchButtonController.Signal.DOWN, controller.update(true, true, 550L))
+        assertEquals(PinchButtonController.Signal.UP, controller.update(false, true, 620L))
+    }
+
+    @Test
     fun lostHandReleasesActiveDrag() {
         val controller = PinchButtonController()
         controller.update(true, true, 100L)

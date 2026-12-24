@@ -41,6 +41,23 @@ class HandPoseClassifierTest {
     }
 
     @Test
+    fun recognisesThumbUpWhenTheWholeHandIsRolledSideways() {
+        val original = handPose(
+            index = FingerPose.CURLED,
+            middle = FingerPose.CURLED,
+            ring = FingerPose.CURLED,
+            little = FingerPose.CURLED
+        ).toMutableList()
+        original[2] = HandPoint(0.38f, 0.68f)
+        original[3] = HandPoint(0.34f, 0.53f)
+        original[4] = HandPoint(0.31f, 0.35f)
+        val rotated = original.map { point ->
+            HandPoint(0.5f - (point.y - 0.5f), 0.5f + (point.x - 0.5f), point.z)
+        }
+        assertEquals("Thumb_Up", HandPoseClassifier.classify(rotated, rotated))
+    }
+
+    @Test
     fun recognizesOpenPalmWhenAllFourFingersAreExtended() {
         val points = handPose(
             index = FingerPose.EXTENDED,

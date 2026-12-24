@@ -43,9 +43,9 @@ object HandPoseClassifier {
         val thumbExtended = thumbSpan >= THUMB_EXTENSION_RATIO
         val thumbOpenGap = thumbGap >= THUMB_GAP_RATIO
 
-        if (score.all { it <= CURLED_SCORE } &&
-            thumbExtended && isThumbPointingUp(imagePoints, palmWidth)
-        ) {
+        // Judge the thumb against the 3D hand shape, not the top of the camera image.
+        // This recognises a thumbs-up even when the wrist/palm is rolled or tilted.
+        if (score.all { it <= CURLED_SCORE } && thumbExtended && thumbOpenGap) {
             val margin = minOf(
                 CURLED_SCORE - index, CURLED_SCORE - middle,
                 CURLED_SCORE - ring, CURLED_SCORE - little,

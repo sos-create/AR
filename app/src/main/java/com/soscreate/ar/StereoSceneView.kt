@@ -10,6 +10,7 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.net.Uri
+import android.os.Looper
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -243,7 +244,10 @@ class StereoSceneView(
         // Show it as soon as a new virtual app window appears; the K title-bar control
         // can hide/show it later without depending on Android keyboard callbacks.
         if (newlyOpened != null) {
-            spatialKeyboard = createSpatialKeyboardState(newlyOpened)
+            // Keep the browser keybed independent from apps launched alongside it.
+            if (spatialKeyboard?.displayId != BROWSER_KEYBOARD_DISPLAY_ID) {
+                spatialKeyboard = createSpatialKeyboardState(newlyOpened)
+            }
         } else {
             val keyboard = spatialKeyboard
             // Browser keybed is independent from virtual-display app windows. An empty
@@ -330,35 +334,34 @@ class StereoSceneView(
     }
 
     fun setCameraFrame(bitmap: Bitmap) {
-        post {
+        val update = Runnable {
             val previous = cameraFrame
             cameraFrame = bitmap
-            if (previous != null && previous !== bitmap && !previous.isRecycled) {
-                previous.recycle()
-            }
+            if (previous != null && previous !== bitmap && !previous.isRecycled) previous.recycle()
             invalidate()
         }
+        if (Looper.myLooper() == Looper.getMainLooper()) update.run() else post(update)
     }
 
     fun setPanelFrame(bitmap: Bitmap) {
-        post {
+        val update = Runnable {
             val previous = panelFrame
             panelFrame = bitmap
-            if (previous != null && previous !== bitmap && !previous.isRecycled) {
-                previous.recycle()
-            }
+            if (previous != null && previous !== bitmap && !previous.isRecycled) previous.recycle()
             invalidate()
         }
+        if (Looper.myLooper() == Looper.getMainLooper()) update.run() else post(update)
     }
 
     fun clearPanelFrame() {
-        post {
+        val update = Runnable {
             val previous = panelFrame
             panelFrame = null
             browserWorldAnchored = false
             if (previous != null && !previous.isRecycled) previous.recycle()
             invalidate()
         }
+        if (Looper.myLooper() == Looper.getMainLooper()) update.run() else post(update)
     }
 
     fun setCameraStatus(status: String) {
@@ -542,17 +545,18 @@ class StereoSceneView(
         if (sceneKind == SceneKind.SPACE && input.twoHandSpread != null) {
             val previous = lastSpread
             if (previous != null && previous > 0.01f) {
-                val ratio = (input.twoHandSpread / previous).coerceIn(0.94f, 1.06f)
+                val ratio = (input.twoHandSpread / previous).coerceIn(0.90f, 1.10f)
                 val grabbed = grabbedSpatialWindowId?.let { id -> spatialWindows.firstOrNull { it.displayId == id } }
-                if (grabbed != null) {
-                    val nextScale = (grabbed.scale * ratio).coerceIn(0.55f, 1.6f)
+                val target = grabbed ?: findSpatialWindowHit(pointerX, pointerY)?.window
+                if (target != null) {
+                    val nextScale = (target.scale * ratio).coerceIn(0.55f, 1.6f)
                     onSpatialWindowPoseChanged?.invoke(
-                        grabbed.displayId, grabbed.anchorYaw, grabbed.anchorPitch, nextScale, grabbed.headLocked,
-                        if (grabbed.worldAnchored) grabbed.anchorX else Float.NaN,
-                        if (grabbed.worldAnchored) grabbed.anchorY else Float.NaN,
-                        if (grabbed.worldAnchored) grabbed.anchorZ else Float.NaN
+                        target.displayId, target.anchorYaw, target.anchorPitch, nextScale, target.headLocked,
+                        if (target.worldAnchored) target.anchorX else Float.NaN,
+                        if (target.worldAnchored) target.anchorY else Float.NaN,
+                        if (target.worldAnchored) target.anchorZ else Float.NaN
                     )
-                } else {
+                } else if (panelFrame != null) {
                     panelScale = (panelScale * ratio).coerceIn(0.58f, 1.65f)
                 }
             }
@@ -641,10 +645,15 @@ class StereoSceneView(
         }
         val aim = pointerWorldAim
         if (aim != null) {
-            val hit = SpatialWindowRaycaster.nearest(spatialWindows.filterNot { it.worldAnchored }, aim, yaw, pitch) ?: return null
-            val rect = spatialRect(hit.first, eye, true)
-            return SpatialWindowHit(hit.first, hit.second.x, hit.second.y, rect)
+            val hit = SpatialWindowRaycaster.nearest(
+                spatialWindows.filterNot { it.worldAnchored }, aim, yaw, pitch
+            )
+            if (hit != null) {
+                val rect = spatialRect(hit.first, eye, true)
+                return SpatialWindowHit(hit.first, hit.second.x, hit.second.y, rect)
+            }
         }
+        // Use the visible fingertip coordinate if the approximate optical ray misses.
         val px = eye.left + eye.width() * x.coerceIn(0f, 1f)
         val py = eye.top + eye.height() * y.coerceIn(0f, 1f)
         return spatialWindows.asReversed().firstNotNullOfOrNull { window ->
@@ -694,7 +703,10 @@ class StereoSceneView(
             SpatialWindowRaycaster.hitWorld(keyboard, ray3d)?.let { return it }
         }
         val aim = pointerWorldAim
-        if (aim != null) return SpatialWindowRaycaster.hit(keyboard, aim, yaw, pitch)
+        if (aim != null) {
+            SpatialWindowRaycaster.hit(keyboard, aim, yaw, pitch)?.let { return it }
+        }
+        // Avoid losing key presses when camera/lens calibration makes the ray miss.
         val eye = eyeRect(true)
         val rect = spatialRect(keyboard, eye, true)
         val px = eye.left + eye.width() * pointerX.coerceIn(0f, 1f)
@@ -875,20 +887,13 @@ class StereoSceneView(
             panelGrabLastY = y
             panelGrabLastWorldAim = pointerWorldAim
             when {
-                spatialHit.x >= 0.86f && spatialHit.y >= 0.82f -> {
+                spatialHit.x >= 0.78f && spatialHit.y >= 0.78f -> {
                     spatialGrabMode = SpatialGrabMode.RESIZE
                 }
-                spatialHit.y <= 0.16f -> {
-                    spatialGrabMode = SpatialGrabMode.MOVE
-                }
                 else -> {
-                    spatialGrabMode = SpatialGrabMode.TOUCH
-                    spatialTouchDisplayId = window.displayId
-                    lastSpatialTouchX = spatialHit.x
-                    lastSpatialTouchY = spatialHit.y
-                    onSpatialWindowTouch?.invoke(
-                        window.displayId, MotionEvent.ACTION_DOWN, spatialHit.x, spatialHit.y
-                    )
+                    // Hold a pinch anywhere on an app window to move it. Quick double-pinch
+                    // remains a regular click for interacting with the app.
+                    spatialGrabMode = SpatialGrabMode.MOVE
                 }
             }
             panelGrabMode = PanelGrabMode.NONE
@@ -1338,8 +1343,9 @@ class StereoSceneView(
             val rect = spatialRect(window, eye, leftEye)
             val bounds = RectF(rect.left, rect.top, rect.right, rect.bottom)
             val bitmap = window.bitmap
+            // Reuse one mesh for the bitmap and border; avoid duplicate array allocation.
+            val mesh = SpatialWindowGeometry.curvedMesh(rect, window.curvature, 20)
             if (bitmap != null && !bitmap.isRecycled) {
-                val mesh = SpatialWindowGeometry.curvedMesh(rect, window.curvature, 20)
                 canvas.drawBitmapMesh(bitmap, 20, 1, mesh, 0, null, 0, bitmapPaint)
             } else {
                 fillPaint.color = Color.rgb(14, 18, 33)
@@ -1348,7 +1354,6 @@ class StereoSceneView(
                 canvas.drawText("Загрузка окна…", bounds.left + bounds.width() * 0.08f, bounds.centerY(), hintPaint)
             }
 
-            val mesh = SpatialWindowGeometry.curvedMesh(rect, window.curvature, 20)
             val path = android.graphics.Path()
             path.moveTo(mesh[0], mesh[1])
             for (column in 1..20) path.lineTo(mesh[column * 2], mesh[column * 2 + 1])
@@ -1427,6 +1432,21 @@ class StereoSceneView(
                 closeRect.left + inset, closeRect.bottom - inset,
                 windowCloseGlyphPaint
             )
+
+            // Visible resize grip; hold a pinch here or spread both hands to resize.
+            windowCloseGlyphPaint.color = Color.argb(230, 235, 240, 255)
+            windowCloseGlyphPaint.strokeWidth = dp(1.7f)
+            val gripRight = bounds.right - bounds.width() * 0.035f
+            val gripBottom = bounds.bottom - bounds.height() * 0.035f
+            for (step in 0..2) {
+                val offset = controlSize * (0.18f + step * 0.17f)
+                canvas.drawLine(
+                    gripRight - offset, gripBottom,
+                    gripRight, gripBottom - offset,
+                    windowCloseGlyphPaint
+                )
+            }
+            windowCloseGlyphPaint.color = Color.WHITE
         }
     }
 
