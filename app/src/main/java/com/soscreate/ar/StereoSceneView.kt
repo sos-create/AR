@@ -467,7 +467,6 @@ class StereoSceneView(
             clickMarkerX = input.x
             clickMarkerY = input.y
             clickMarkerUntilMs = now + 420L
-            worldClickAnchor.latch(captureWorldClickPoint(), clickMarkerUntilMs)
         }
 
         detectedHandCount = input.handCount
@@ -489,6 +488,9 @@ class StereoSceneView(
             null
         }
         pointerWorldRay = input.worldRay?.withAim(pointerWorldAim ?: input.worldRay.toAim())
+        if (input.buttonSignal == "CLICK") {
+            worldClickAnchor.latch(captureWorldClickPoint(), clickMarkerUntilMs)
+        }
         quickMenuProgress = input.quickMenuProgress.coerceIn(0f, 1f)
         if (input.quickMenuOpened) {
             quickMenuVisible = true
