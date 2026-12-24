@@ -596,10 +596,7 @@ class StereoSceneView(
                         onRecenter?.invoke()
                     }
                 }
-                // Gesture 2: a stable open palm performs one click at the index cursor.
-                "Open_Palm" -> if (input.buttonSignal != "CLICK") {
-                    dispatchPanelTap(input.x, input.y)
-                }
+                // Quick clicks are emitted only by the one-shot Pointing_Click signal.
                 "Victory" -> onExit?.invoke()
             }
             lastGesture = input.gesture
