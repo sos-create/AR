@@ -105,6 +105,7 @@ class VrKeyboardService : InputMethodService() {
         inputSessionActive = attribute != null
         publishVisibility(inputSessionActive)
         keyboardView?.invalidate()
+        if (inputSessionActive) requestHideSelf(0)
     }
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
@@ -112,6 +113,7 @@ class VrKeyboardService : InputMethodService() {
         inputSessionActive = info != null
         publishVisibility(inputSessionActive)
         keyboardView?.invalidate()
+        if (inputSessionActive) requestHideSelf(0)
     }
 
     override fun onFinishInput() {

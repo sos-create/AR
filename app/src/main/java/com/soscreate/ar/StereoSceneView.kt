@@ -144,6 +144,12 @@ class StereoSceneView(
     private var yaw = 0f
     private var pitch = 0f
     private var roll = 0f
+    private var worldCameraPose: WorldCameraPose? = null
+    private var pointerWorldRay: WorldRay? = null
+    private var browserAnchorX = Float.NaN
+    private var browserAnchorY = Float.NaN
+    private var browserAnchorZ = Float.NaN
+    private var browserWorldAnchored = false
 
     private var pointerX = 0.5f
     private var pointerY = 0.5f
@@ -203,7 +209,7 @@ class StereoSceneView(
     var onSpatialWindowTap: ((Int, Float, Float) -> Unit)? = null
     var onSpatialWindowTouch: ((Int, Int, Float, Float) -> Unit)? = null
     var onSpatialWindowClose: ((Int) -> Unit)? = null
-    var onSpatialWindowPoseChanged: ((Int, Float, Float, Float, Boolean) -> Unit)? = null
+    var onSpatialWindowPoseChanged: ((Int, Float, Float, Float, Boolean, Float, Float, Float) -> Unit)? = null
     var onSpatialKeyboardText: ((Int, String) -> Unit)? = null
 
     private companion object {
@@ -238,6 +244,13 @@ class StereoSceneView(
                 keyboard.anchorPitch = (if (parent.headLocked) pitch else parent.anchorPitch) - KEYBOARD_PITCH_OFFSET
                 keyboard.distance = (parent.distance * 0.90f).coerceIn(0.75f, 6f)
                 keyboard.headLocked = parent.headLocked
+                keyboard.worldAnchored = parent.worldAnchored
+                if (parent.worldAnchored) {
+                    val up = worldUp(parent)
+                    keyboard.anchorX = parent.anchorX - up.x * 0.82f
+                    keyboard.anchorY = parent.anchorY - up.y * 0.82f
+                    keyboard.anchorZ = parent.anchorZ - up.z * 0.82f
+                }
             }
         }
         invalidate()
@@ -245,6 +258,26 @@ class StereoSceneView(
 
     fun currentHeadYaw(): Float = yaw
     fun currentHeadPitch(): Float = pitch
+    fun currentWorldCameraPose(): WorldCameraPose? = worldCameraPose
+
+    fun setWorldCameraPose(pose: WorldCameraPose?) {
+        worldCameraPose = pose
+        if (pose != null) {
+            yaw = pose.yaw
+            pitch = pose.pitch
+            roll = pose.roll
+            if (!browserWorldAnchored && !ARSettings.isPanelHeadLocked(context)) {
+                val f = pose.forward
+                browserAnchorX = pose.x + f.x * 2.35f
+                browserAnchorY = pose.y + f.y * 2.35f
+                browserAnchorZ = pose.z + f.z * 2.35f
+                browserWorldAnchored = true
+                panelAnchorYaw = pose.yaw
+                panelAnchorPitch = pose.pitch
+            }
+        }
+        postInvalidateOnAnimation()
+    }
 
     fun setCameraFrame(bitmap: Bitmap) {
         post {
@@ -298,6 +331,7 @@ class StereoSceneView(
      * This preserves its angular offset when the user recenters the headset.
      */
     fun prepareForHeadRecenter() {
+        if (worldCameraPose != null) return
         val currentYaw = yaw
         val currentPitch = pitch
         if (!ARSettings.isPanelHeadLocked(context)) {
@@ -322,6 +356,15 @@ class StereoSceneView(
     }
 
     fun resetPanel() {
+        worldCameraPose?.let { camera ->
+            if (!ARSettings.isPanelHeadLocked(context)) {
+                val f = camera.forward
+                browserAnchorX = camera.x + f.x * 2.35f
+                browserAnchorY = camera.y + f.y * 2.35f
+                browserAnchorZ = camera.z + f.z * 2.35f
+                browserWorldAnchored = true
+            }
+        }
         panelScale = 1f
         panelOffsetX = 0f
         panelOffsetY = 0f
@@ -335,6 +378,15 @@ class StereoSceneView(
         if (!wasHeadLocked) {
             panelAnchorYaw = yaw
             panelAnchorPitch = pitch
+            browserWorldAnchored = false
+        } else {
+            worldCameraPose?.let { camera ->
+                val f = camera.forward
+                browserAnchorX = camera.x + f.x * 2.35f
+                browserAnchorY = camera.y + f.y * 2.35f
+                browserAnchorZ = camera.z + f.z * 2.35f
+                browserWorldAnchored = true
+            }
         }
         ARSettings.setPanelHeadLocked(context, !wasHeadLocked)
         invalidate()
@@ -391,9 +443,11 @@ class StereoSceneView(
             if (input.handCount == 0) {
                 worldAimFilters.values.forEach { it.reset() }
                 activeAimHandSide = ""
+                pointerWorldRay = null
             }
             null
         }
+        pointerWorldRay = input.worldRay?.withAim(pointerWorldAim ?: input.worldRay.toAim())
         quickMenuProgress = input.quickMenuProgress.coerceIn(0f, 1f)
         if (input.quickMenuOpened) {
             quickMenuVisible = true
@@ -484,8 +538,13 @@ class StereoSceneView(
         val rect: SpatialWindowRect
     )
 
-    private fun spatialRect(window: VrSpatialWindow, eye: RectF, leftEye: Boolean): SpatialWindowRect =
-        SpatialWindowGeometry.project(
+    private fun spatialRect(window: VrSpatialWindow, eye: RectF, leftEye: Boolean): SpatialWindowRect {
+        val camera = worldCameraPose
+        if (camera != null && window.worldAnchored && !window.headLocked) {
+            return SpatialWindowGeometry.projectWorld(eye.left, eye.top, eye.width(), eye.height(), camera,
+                window.anchorX, window.anchorY, window.anchorZ, window.scale, leftEye)
+        }
+        return SpatialWindowGeometry.project(
             eyeLeft = eye.left,
             eyeTop = eye.top,
             eyeWidth = eye.width(),
@@ -499,12 +558,18 @@ class StereoSceneView(
             headLocked = window.headLocked,
             leftEye = leftEye
         )
+    }
 
     private fun findSpatialWindowHit(x: Float, y: Float): SpatialWindowHit? {
         val eye = eyeRect(true)
+        val ray3d = pointerWorldRay
+        if (ray3d != null) {
+            val h = SpatialWindowRaycaster.nearestWorld(spatialWindows, ray3d)
+            if (h != null) return SpatialWindowHit(h.first, h.second.x, h.second.y, spatialRect(h.first, eye, true))
+        }
         val aim = pointerWorldAim
         if (aim != null) {
-            val hit = SpatialWindowRaycaster.nearest(spatialWindows, aim, yaw, pitch) ?: return null
+            val hit = SpatialWindowRaycaster.nearest(spatialWindows.filterNot { it.worldAnchored }, aim, yaw, pitch) ?: return null
             val rect = spatialRect(hit.first, eye, true)
             return SpatialWindowHit(hit.first, hit.second.x, hit.second.y, rect)
         }
@@ -531,12 +596,17 @@ class StereoSceneView(
             scale = state.scale,
             distance = state.distance,
             curvature = 0.10f,
-            headLocked = false
+            headLocked = false,
+            worldAnchored = state.worldAnchored,
+            anchorX = state.anchorX, anchorY = state.anchorY, anchorZ = state.anchorZ
         )
     }
 
     private fun findSpatialKeyboardHit(): SpatialRayHit? {
         val keyboard = keyboardWindow() ?: return null
+        pointerWorldRay?.takeIf { keyboard.worldAnchored }?.let { ray3d ->
+            SpatialWindowRaycaster.hitWorld(keyboard, ray3d)?.let { return it }
+        }
         val aim = pointerWorldAim
         if (aim != null) return SpatialWindowRaycaster.hit(keyboard, aim, yaw, pitch)
         val eye = eyeRect(true)
@@ -547,13 +617,24 @@ class StereoSceneView(
         return SpatialRayHit(rect.normalizedX(px), rect.normalizedY(py), keyboard.distance)
     }
 
+    private fun worldUp(window: VrSpatialWindow): HandPoint {
+        val y = Math.toRadians(window.anchorYaw.toDouble())
+        val p = Math.toRadians(window.anchorPitch.toDouble())
+        return HandPoint((-kotlin.math.sin(y) * kotlin.math.sin(p)).toFloat(),
+            kotlin.math.cos(p).toFloat(), (kotlin.math.cos(y) * kotlin.math.sin(p)).toFloat())
+    }
+
     private fun createSpatialKeyboardState(window: VrSpatialWindow) = VrSpatialKeyboardState(
         displayId = window.displayId,
         anchorYaw = if (window.headLocked) yaw else window.anchorYaw,
         anchorPitch = (if (window.headLocked) pitch else window.anchorPitch) - KEYBOARD_PITCH_OFFSET,
         distance = (window.distance * 0.90f).coerceIn(0.75f, 6f),
         scale = 0.70f,
-        headLocked = window.headLocked
+        headLocked = window.headLocked,
+        worldAnchored = window.worldAnchored,
+        anchorX = if (window.worldAnchored) window.anchorX - worldUp(window).x * 0.82f else Float.NaN,
+        anchorY = if (window.worldAnchored) window.anchorY - worldUp(window).y * 0.82f else Float.NaN,
+        anchorZ = if (window.worldAnchored) window.anchorZ - worldUp(window).z * 0.82f else Float.NaN
     )
 
     /** Show/hide the VR keyboard when Android reports focus in a virtual-display text field. */
@@ -1529,25 +1610,27 @@ class StereoSceneView(
         val panelWidth = eye.width() * 0.90f * panelScale
         val panelHeight = panelWidth * 9f / 16f
         val headLocked = ARSettings.isPanelHeadLocked(context)
+        val camera = worldCameraPose
+        if (!headLocked && browserWorldAnchored && camera != null) {
+            val rect = SpatialWindowGeometry.projectWorld(
+                eye.left, eye.top, eye.width(), eye.height(), camera,
+                browserAnchorX, browserAnchorY, browserAnchorZ, panelScale * 1.45f, leftEye
+            )
+            val stereoShift = if (leftEye) -dp(1f) else dp(1f)
+            return RectF(rect.left + panelOffsetX + stereoShift, rect.top + panelOffsetY,
+                rect.right + panelOffsetX + stereoShift, rect.bottom + panelOffsetY)
+        }
         val anchorYaw = if (headLocked) yaw else panelAnchorYaw
         val anchorPitch = if (headLocked) pitch else panelAnchorPitch
         val projection = SpatialAnchorLogic.project(
-            anchorYaw = anchorYaw,
-            headYaw = yaw,
-            anchorPitch = anchorPitch,
-            headPitch = pitch,
-            width = eye.width(),
-            height = eye.height()
+            anchorYaw = anchorYaw, headYaw = yaw, anchorPitch = anchorPitch, headPitch = pitch,
+            width = eye.width(), height = eye.height()
         )
         val stereoShift = if (leftEye) -dp(1f) else dp(1f)
         val centerX = eye.left + projection.x + panelOffsetX + stereoShift
         val centerY = eye.top + projection.y + panelOffsetY
-        return RectF(
-            centerX - panelWidth / 2f,
-            centerY - panelHeight / 2f,
-            centerX + panelWidth / 2f,
-            centerY + panelHeight / 2f
-        )
+        return RectF(centerX - panelWidth / 2f, centerY - panelHeight / 2f,
+            centerX + panelWidth / 2f, centerY + panelHeight / 2f)
     }
 
     private fun drawHandSkeleton(canvas: Canvas, eye: RectF) {
@@ -1664,8 +1747,12 @@ class StereoSceneView(
     private fun drawPointer(canvas: Canvas, eye: RectF, leftEye: Boolean) {
         if (!pointerVisible) return
         val worldAim = pointerWorldAim
+        val worldRay = pointerWorldRay
         val keyboardHit = if (spatialKeyboard != null) findSpatialKeyboardHit() else null
-        val windowHit = if (sceneKind == SceneKind.SPACE && worldAim != null) {
+        val windowHit = if (sceneKind == SceneKind.SPACE && worldRay != null) {
+            SpatialWindowRaycaster.nearestWorld(spatialWindows, worldRay)
+                ?: worldAim?.let { SpatialWindowRaycaster.nearest(spatialWindows.filterNot { w -> w.worldAnchored }, it, yaw, pitch) }
+        } else if (sceneKind == SceneKind.SPACE && worldAim != null) {
             SpatialWindowRaycaster.nearest(spatialWindows, worldAim, yaw, pitch)
         } else null
         val point = when {

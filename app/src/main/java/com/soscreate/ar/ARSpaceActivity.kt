@@ -123,8 +123,8 @@ class ARSpaceActivity : ComponentActivity(), ARTrackingRuntime.Listener {
         scene.onSpatialWindowClose = { displayId ->
             SpatialPanelController.closeWindow(displayId)
         }
-        scene.onSpatialWindowPoseChanged = { displayId, anchorYaw, anchorPitch, scale, headLocked ->
-            SpatialPanelController.updatePose(displayId, anchorYaw, anchorPitch, scale, headLocked)
+        scene.onSpatialWindowPoseChanged = { displayId, anchorYaw, anchorPitch, scale, headLocked, anchorX, anchorY, anchorZ ->
+            SpatialPanelController.updatePose(displayId, anchorYaw, anchorPitch, scale, headLocked, anchorX, anchorY, anchorZ)
         }
         scene.onSpatialKeyboardText = { displayId, value ->
             when (value) {
@@ -347,7 +347,10 @@ class ARSpaceActivity : ComponentActivity(), ARTrackingRuntime.Listener {
     }
 
     override fun onTrackingPose(yaw: Float, pitch: Float, roll: Float) {
-        if (::scene.isInitialized && !isDestroyed) scene.setHeadPose(yaw, pitch, roll)
+        if (::scene.isInitialized && !isDestroyed) {
+            scene.setHeadPose(yaw, pitch, roll)
+            scene.setWorldCameraPose(null)
+        }
     }
 
     override fun onTrackingWorldPose(pose: WorldCameraPose) {

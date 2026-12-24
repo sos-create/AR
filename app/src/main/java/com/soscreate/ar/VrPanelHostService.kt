@@ -257,15 +257,16 @@ class VrPanelHostService : IVrPanelHost.Stub {
     private fun activateSpatialInputMethod() {
         if (inputMethodChangedByBridge) return
         val current = runSystemCommand("/system/bin/settings", "get", "secure", "default_input_method").trim()
-        if (current.isBlank() || current == "null" || current == VR_INPUT_METHOD) return
-
-        previousInputMethod = current
+        if (current == VR_INPUT_METHOD) return
+        previousInputMethod = current.takeIf { it.isNotBlank() && it != "null" }
         runSystemCommand("/system/bin/ime", "enable", VR_INPUT_METHOD)
         try {
             runSystemCommand("/system/bin/ime", "set", VR_INPUT_METHOD)
             inputMethodChangedByBridge = true
         } catch (error: Throwable) {
-            runCatching { runSystemCommand("/system/bin/ime", "set", current) }
+            previousInputMethod?.let { previous ->
+                runCatching { runSystemCommand("/system/bin/ime", "set", previous) }
+            }
             previousInputMethod = null
             throw error
         }
@@ -280,8 +281,8 @@ class VrPanelHostService : IVrPanelHost.Stub {
         if (current == VR_INPUT_METHOD) {
             previousInputMethod?.takeIf { it.isNotBlank() }?.let { previous ->
                 runCatching { runSystemCommand("/system/bin/ime", "set", previous) }
-                runCatching { runSystemCommand("/system/bin/ime", "disable", VR_INPUT_METHOD) }
             }
+            runCatching { runSystemCommand("/system/bin/ime", "disable", VR_INPUT_METHOD) }
         }
         previousInputMethod = null
         inputMethodChangedByBridge = false
