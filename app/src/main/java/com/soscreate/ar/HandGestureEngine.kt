@@ -67,6 +67,7 @@ class HandGestureEngine(
     private val gestureConfidenceFilter = HandGestureConfidence()
     private val pinchRatioFilter = PinchRatioFilter()
     private val pinchButtonController = PinchButtonController()
+    private val thumbExtensionClickController = ThumbExtensionClickController()
     private val quickMenuHoldDetector = QuickMenuHoldDetector(3_000L, 180L)
 
     private var calibrationActive = ARSettings.isOwnerHandCalibrationRequested(appContext)
@@ -337,9 +338,9 @@ class HandGestureEngine(
             thumbCursorFilter.update(raw.first, raw.second, cursorTimeMs)
         }
 
-        // Resolve the button transition before choosing coordinates. On the release frame
-        // pinchActive is already false, but CLICK must still use the last thumb-tip position.
-        val buttonSignal = if (allowActions) {
+        // Pinching is retained only for a sustained grab/drag. Short pinches no longer click;
+        // the one-shot pointing+thumb-extension pose handles ordinary taps.
+        val pinchButtonSignal = if (allowActions) {
             pinchButtonController.update(
                 contact = pinchActive,
                 handPresent = true,
@@ -349,15 +350,6 @@ class HandGestureEngine(
             pinchCursorAnchor.reset()
             pinchButtonController.reset()
         }
-
-        val cursor = pinchCursorAnchor.resolve(
-            indexCursor = indexCursor,
-            thumbCursor = thumbCursor,
-            pinchActive = pinchActive,
-            signal = buttonSignal
-        )
-        val cursorX = cursor.first
-        val cursorY = cursor.second
 
         val sourceCategoryIndex = originalIndices[activeHandIndex]
         val firstCategory = categories.getOrNull(sourceCategoryIndex)?.firstOrNull()
@@ -384,6 +376,39 @@ class HandGestureEngine(
             ""
         }
         val gestureConfidence = prediction?.confidence ?: 0f
+
+        // Emit one click on entry into the stable pointing+thumb-extended pose. The
+        // release hysteresis prevents repeated taps if MediaPipe jitters while held.
+        val thumbExtensionClick = if (allowActions) {
+            thumbExtensionClickController.update(
+                clickPose = gesture == "Pointing_Click",
+                handPresent = true
+            )
+        } else {
+            thumbExtensionClickController.reset()
+            false
+        }
+        val buttonSignal = if (thumbExtensionClick) {
+            pinchButtonController.reset()
+            PinchButtonController.Signal.CLICK
+        } else {
+            pinchButtonSignal
+        }
+
+        // New-gesture clicks are always positioned at the index fingertip.
+        val cursor = if (thumbExtensionClick) {
+            indexCursor
+        } else {
+            pinchCursorAnchor.resolve(
+                indexCursor = indexCursor,
+                thumbCursor = thumbCursor,
+                pinchActive = pinchActive,
+                signal = buttonSignal
+            )
+        }
+        val cursorX = cursor.first
+        val cursorY = cursor.second
+
         val cameraPose = worldPoseAt(capturedAtMs)
         val worldRay = cameraPose?.let { pose ->
             CameraRayGeometry.toWorldRay(
@@ -487,6 +512,7 @@ class HandGestureEngine(
         activeHandSide = ""
         gestureConfidenceFilter.reset()
         pinchRatioFilter.reset()
+        thumbExtensionClickController.reset()
         quickMenuHoldDetector.update(false, SystemClock.elapsedRealtime())
         val buttonSignal = pinchButtonController.update(
             contact = false,
