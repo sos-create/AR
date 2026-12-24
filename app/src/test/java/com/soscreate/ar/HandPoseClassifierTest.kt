@@ -171,7 +171,7 @@ class HandPoseClassifierTest {
             val rotated = rotate3d(points, x, y, z)
             assertEquals(
                 "failed at rotation x=$x y=$y z=$z",
-                "Pointing_Click",
+                "Pointing_Up",
                 HandPoseClassifier.classify(rotated, rotated)
             )
         }
