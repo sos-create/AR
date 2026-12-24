@@ -67,12 +67,14 @@ object VrBridgeManager {
         runWorker(callback) {
             val app = context.applicationContext
             val keyProvider = keyProvider(app)
-            val pairing = AdbClient.pairTls(
-                host = settings.host,
-                port = settings.pairingPort,
-                pairingCode = settings.pairingCode,
-                keyProvider = keyProvider
-            )
+            val pairing = runBlocking {
+                AdbClient.pairTls(
+                    host = settings.host,
+                    port = settings.pairingPort,
+                    pairingCode = settings.pairingCode,
+                    keyProvider = keyProvider
+                )
+            }
             pairing.getOrElse { throw IllegalStateException("ADB-сопряжение не прошло: ${it.message}", it) }
             connectAndStart(app, settings.host, settings.connectPort, keyProvider)
             app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
