@@ -63,7 +63,9 @@ class PinchButtonControllerTest {
         assertFalse(controller.update(clickPose = false))
         assertFalse(controller.update(clickPose = true))
 
-        // The third folded-thumb frame arms exactly one new click.
+        // Three consecutive folded-thumb frames arm exactly one new click.
+        assertFalse(controller.update(clickPose = false))
+        assertFalse(controller.update(clickPose = false))
         assertFalse(controller.update(clickPose = false))
         assertTrue(controller.update(clickPose = true))
         assertFalse(controller.update(clickPose = true))
