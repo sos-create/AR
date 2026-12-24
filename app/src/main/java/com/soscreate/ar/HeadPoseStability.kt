@@ -25,3 +25,29 @@ object HeadPoseStability {
         return sign(deltaDegrees) * outsideDeadband.coerceAtMost(maximumStep)
     }
 }
+
+
+/**
+ * A keyboard-only head-pitch gate. It captures the current neutral angle when enabled,
+ * ignores yaw/roll entirely, and returns to a hard zero when the keyboard closes.
+ */
+class HeadPitchGate {
+    private var enabled = false
+    private var neutralPitch = 0f
+
+    fun setEnabled(active: Boolean, currentRawPitch: Float): Float {
+        if (active != enabled) {
+            enabled = active
+            neutralPitch = currentRawPitch.takeIf { it.isFinite() } ?: 0f
+        }
+        return output(currentRawPitch, 1f)
+    }
+
+    fun output(rawPitch: Float, sensitivity: Float): Float {
+        if (!enabled || !rawPitch.isFinite() || !sensitivity.isFinite()) return 0f
+        return ((rawPitch - neutralPitch) * sensitivity.coerceIn(0.35f, 2.0f))
+            .coerceIn(-65f, 65f)
+    }
+
+    fun isEnabled(): Boolean = enabled
+}
