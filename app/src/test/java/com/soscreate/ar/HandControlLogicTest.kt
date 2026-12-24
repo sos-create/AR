@@ -8,12 +8,12 @@ import org.junit.Test
 class HandControlLogicTest {
 
     @Test
-    fun twoQuickTapsProduceOneClick() {
+    fun twoQuickPinchesDoNotProduceClicks() {
         val controller = PinchButtonController()
         assertEquals(PinchButtonController.Signal.NONE, controller.update(true, true, 0L))
         assertEquals(PinchButtonController.Signal.NONE, controller.update(false, true, 90L))
         assertEquals(PinchButtonController.Signal.NONE, controller.update(true, true, 170L))
-        assertEquals(PinchButtonController.Signal.CLICK, controller.update(false, true, 260L))
+        assertEquals(PinchButtonController.Signal.NONE, controller.update(false, true, 260L))
         assertFalse(controller.isHeld)
     }
 
@@ -29,7 +29,7 @@ class HandControlLogicTest {
     }
 
     @Test
-    fun firstTapExpiresAfterThreeSecondsAndNextTapStartsANewSequence() {
+    fun separateShortPinchesStillDoNotProduceClicks() {
         val controller = PinchButtonController()
         controller.update(true, true, 0L)
         controller.update(false, true, 80L)
@@ -37,16 +37,16 @@ class HandControlLogicTest {
         controller.update(true, true, 3_100L)
         controller.update(false, true, 3_180L)
         controller.update(true, true, 3_250L)
-        assertEquals(PinchButtonController.Signal.CLICK, controller.update(false, true, 3_340L))
+        assertEquals(PinchButtonController.Signal.NONE, controller.update(false, true, 3_340L))
     }
 
     @Test
-    fun secondTapMustBeReleasedBeforeTwoSecondsToClick() {
+    fun pinchReleasedBeforeGrabThresholdDoesNotClick() {
         val controller = PinchButtonController()
         controller.update(true, true, 0L)
         controller.update(false, true, 70L)
         controller.update(true, true, 120L)
-        assertEquals(PinchButtonController.Signal.CLICK, controller.update(false, true, 500L))
+        assertEquals(PinchButtonController.Signal.NONE, controller.update(false, true, 500L))
         assertFalse(controller.isHeld)
     }
 
