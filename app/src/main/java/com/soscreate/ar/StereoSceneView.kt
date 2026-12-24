@@ -298,9 +298,26 @@ class StereoSceneView(
      * This preserves its angular offset when the user recenters the headset.
      */
     fun prepareForHeadRecenter() {
+        val currentYaw = yaw
+        val currentPitch = pitch
         if (!ARSettings.isPanelHeadLocked(context)) {
-            panelAnchorYaw = SpatialAnchorLogic.shortestAngle(panelAnchorYaw, yaw)
-            panelAnchorPitch = (panelAnchorPitch - pitch).coerceIn(-82f, 82f)
+            panelAnchorYaw = SpatialAnchorLogic.shortestAngle(panelAnchorYaw - currentYaw, 0f)
+            panelAnchorPitch = (panelAnchorPitch - currentPitch).coerceIn(-82f, 82f)
+        }
+
+        // Rebase every world-locked Android window before the sensor origin is zeroed.
+        // Without this, a recenter operation makes all saved anchors jump by the old
+        // head yaw/pitch even though the windows themselves have not moved.
+        spatialWindows.filterNot { it.headLocked }.forEach { window ->
+            val rebasedYaw = SpatialWindowGeometry.shortestAngle(window.anchorYaw - currentYaw)
+            val rebasedPitch = (window.anchorPitch - currentPitch).coerceIn(-78f, 78f)
+            onSpatialWindowPoseChanged?.invoke(
+                window.displayId,
+                rebasedYaw,
+                rebasedPitch,
+                window.scale,
+                false
+            )
         }
     }
 
