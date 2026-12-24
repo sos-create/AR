@@ -48,22 +48,19 @@ object HandPoseClassifier {
             thumbStraightness >= THUMB_EXTENDED_SCORE
         val thumbOpenGap = thumbGap >= THUMB_GAP_RATIO
 
-        // Thumb direction is deliberately unrestricted: the click pose is evaluated from
-        // the thumb's own 3D joint straightness and relative length, not its compass direction.
-        if (index >= EXTENDED_SCORE && middle <= CURLED_SCORE &&
-            ring <= CURLED_SCORE && little <= CURLED_SCORE &&
-            thumbExtended && thumbOpenGap
+        // A single click is the middle and ring fingertips touching each other.
+        // Requiring both fingers to remain extended rejects a naturally closed fist.
+        val middleRingTipGap = distance(worldPoints[12], worldPoints[16]) / palmWidth
+        if (middleRingTipGap <= MIDDLE_RING_TOUCH_RATIO &&
+            middle >= MIDDLE_RING_MIN_EXTENSION &&
+            ring >= MIDDLE_RING_MIN_EXTENSION
         ) {
             val margin = minOf(
-                index - EXTENDED_SCORE,
-                CURLED_SCORE - middle,
-                CURLED_SCORE - ring,
-                CURLED_SCORE - little,
-                thumbSpan - THUMB_EXTENSION_RATIO,
-                thumbGap - THUMB_GAP_RATIO,
-                thumbStraightness - THUMB_EXTENDED_SCORE
+                (MIDDLE_RING_TOUCH_RATIO - middleRingTipGap) / 0.10f,
+                middle - MIDDLE_RING_MIN_EXTENSION,
+                ring - MIDDLE_RING_MIN_EXTENSION
             )
-            return GesturePrediction("Pointing_Click", confidence(margin, 0.38f))
+            return GesturePrediction("Middle_Ring_Click", confidence(margin, 0.70f))
         }
 
         // Judge the thumb against the 3D hand shape, not the top of the camera image.
@@ -217,6 +214,8 @@ object HandPoseClassifier {
     private const val THUMB_CURLED_ANGLE_DEGREES = 126f
     private const val THUMB_EXTENDED_STRAIGHTNESS = 0.84f
     private const val THUMB_CURLED_STRAIGHTNESS = 0.70f
+    private const val MIDDLE_RING_TOUCH_RATIO = 0.16f
+    private const val MIDDLE_RING_MIN_EXTENSION = 0.48f
     private const val THUMB_UP_MIN_RISE = 0.42f
     private const val THUMB_UP_DIRECTION_RATIO = 0.72f
     private const val V_FINGER_SPREAD_RATIO = 0.24f
