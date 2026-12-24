@@ -7,7 +7,6 @@ import io.github.rhythmcache.adb.AdbClient
 import io.github.rhythmcache.adb.FileKeyProvider
 import kotlinx.coroutines.runBlocking
 import java.io.File
-import java.net.NetworkInterface
 import java.util.concurrent.Executors
 
 /**
@@ -37,26 +36,9 @@ object VrBridgeManager {
         val connectPort: Int
     )
 
-    fun suggestedHost(): String = runCatching {
-        val interfaces = mutableListOf<NetworkInterface>()
-        val enumeration = NetworkInterface.getNetworkInterfaces()
-        while (enumeration != null && enumeration.hasMoreElements()) {
-            interfaces += enumeration.nextElement()
-        }
-        val ordered = interfaces.sortedBy { if (it.name.startsWith("wlan", true)) 0 else 1 }
-        for (network in ordered) {
-            val addresses = network.inetAddresses
-            while (addresses.hasMoreElements()) {
-                val address = addresses.nextElement()
-                if (address is java.net.Inet4Address &&
-                    !address.isLoopbackAddress &&
-                    !address.isLinkLocalAddress &&
-                    address.isSiteLocalAddress
-                ) return@runCatching address.hostAddress
-            }
-        }
-        "127.0.0.1"
-    }.getOrDefault("127.0.0.1")
+    // The ADB client and adbd run on the same phone; localhost is the normal
+    // endpoint for an on-device Wireless Debugging pairing flow.
+    fun suggestedHost(): String = "127.0.0.1"
 
     fun savedSettings(context: Context): Pair<String, Int>? {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
