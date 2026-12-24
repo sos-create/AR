@@ -116,7 +116,7 @@ class HandGestureLogicTest {
     fun thumbExtensionClickRequiresFoldedPoseThenTwoExtensionFrames() {
         val controller = ThumbExtensionClickController(enterFramesRequired = 2, releaseFramesRequired = 3)
         repeat(5) { assertFalse(controller.update(clickPose = true)) }
-        repeat(2) { assertFalse(controller.update(clickPose = false, foldedPose = true)) }
+        repeat(3) { assertFalse(controller.update(clickPose = false, foldedPose = true)) }
         assertFalse(controller.update(clickPose = true))
         assertTrue(controller.update(clickPose = true))
         repeat(5) { assertFalse(controller.update(clickPose = true)) }
