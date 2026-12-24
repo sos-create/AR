@@ -70,7 +70,7 @@ object HandGestureLogic {
     }
 
     fun describeGesture(name: String): String = when (name) {
-        "Pointing_Click" -> "Указательный наведён · выпрями большой палец для нажатия"
+        "Middle_Ring_Click" -> "Коснись кончиками среднего и безымянного пальцев для нажатия"
         "Pointing_Up" -> "Указательный наведён · курсор"
         "Open_Palm" -> "Открытая ладонь · без действия"
         "Closed_Fist" -> "Кулак · прокрутка"
@@ -229,15 +229,15 @@ class PinchRatioFilter(
 
 
 /**
- * A tap is emitted only on the folded-to-extended thumb transition while the index finger points.
- * The controller starts disarmed: seeing an already-extended thumb on camera start is not a tap.
+ * Emits one click when the middle and ring fingertips make contact.
+ * A new click is possible only after the fingers have separated for several frames.
  */
-class ThumbExtensionClickController(
+class ContactClickController(
     private val enterFramesRequired: Int = 2,
     private val releaseFramesRequired: Int = 3
 ) {
     private var armed = false
-    private var clickFrames = 0
+    private var contactFrames = 0
     private var releaseFrames = 0
 
     init {
@@ -245,18 +245,14 @@ class ThumbExtensionClickController(
         require(releaseFramesRequired >= 1)
     }
 
-    fun update(
-        clickPose: Boolean,
-        foldedPose: Boolean = false,
-        handPresent: Boolean = true
-    ): Boolean {
+    fun update(contactPose: Boolean, handPresent: Boolean = true): Boolean {
         if (!handPresent) {
             reset()
             return false
         }
 
-        if (foldedPose) {
-            clickFrames = 0
+        if (!contactPose) {
+            contactFrames = 0
             if (!armed) {
                 releaseFrames++
                 if (releaseFrames >= releaseFramesRequired) {
@@ -268,15 +264,15 @@ class ThumbExtensionClickController(
         }
 
         releaseFrames = 0
-        if (!clickPose || !armed) {
-            clickFrames = 0
+        if (!armed) {
+            contactFrames = 0
             return false
         }
 
-        clickFrames++
-        if (clickFrames >= enterFramesRequired) {
+        contactFrames++
+        if (contactFrames >= enterFramesRequired) {
             armed = false
-            clickFrames = 0
+            contactFrames = 0
             return true
         }
         return false
@@ -284,7 +280,7 @@ class ThumbExtensionClickController(
 
     fun reset() {
         armed = false
-        clickFrames = 0
+        contactFrames = 0
         releaseFrames = 0
     }
 }
