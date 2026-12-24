@@ -115,7 +115,8 @@ class HandGestureLogicTest {
     @Test
     fun documentsOnlyActionsThatAreActuallyMapped() {
         assertTrue(HandGestureLogic.describeGesture("Pointing_Up").contains("распознана"))
-        assertTrue(HandGestureLogic.describeGesture("Open_Palm").contains("нажать"))
+        assertTrue(HandGestureLogic.describeGesture("Open_Palm").contains("без действия"))
+        assertTrue(HandGestureLogic.describeGesture("Pointing_Click").contains("нажатия"))
         assertTrue(HandGestureLogic.describeGesture("Closed_Fist").contains("прокрутка"))
         assertTrue(HandGestureLogic.describeGesture("Thumb_Up").contains("центрировать"))
         assertTrue(HandGestureLogic.describeGesture("Victory").contains("выход"))
