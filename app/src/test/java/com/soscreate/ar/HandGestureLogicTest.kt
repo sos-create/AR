@@ -145,6 +145,7 @@ class HandGestureLogicTest {
         assertFalse(controller.update(clickPose = true, handPresent = false))
         assertFalse(controller.update(clickPose = true))
         assertFalse(controller.update(clickPose = false, foldedPose = true))
+        assertFalse(controller.update(clickPose = false, foldedPose = true))
         assertTrue(controller.update(clickPose = true))
     }
 
