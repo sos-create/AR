@@ -19,7 +19,7 @@ object VrPanelHostDaemon {
         val extras = Bundle().apply {
             putBinder(VrBridgeProvider.EXTRA_BINDER, host.asBinder())
         }
-        val authority = BuildConfig.APPLICATION_ID + ".vrbridge"
+        val authority = "com.soscreate.ar.vrbridge"
         val result = systemContext.contentResolver.call(
             Uri.parse("content://$authority"),
             VrBridgeProvider.METHOD_ATTACH,
