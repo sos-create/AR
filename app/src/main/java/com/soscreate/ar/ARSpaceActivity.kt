@@ -120,6 +120,9 @@ class ARSpaceActivity : ComponentActivity(), ARTrackingRuntime.Listener {
             }
         }
 
+        scene.onKeyboardPitchTrackingChanged = { enabled ->
+            ARTrackingRuntime.setKeyboardPitchTracking(enabled)
+        }
         scene.onExit = { finish() }
         scene.onClosePanel = { finish() }
         scene.onRecenter = {
@@ -214,6 +217,7 @@ class ARSpaceActivity : ComponentActivity(), ARTrackingRuntime.Listener {
     override fun onDestroy() {
         captureRunnable?.let { handler.removeCallbacks(it) }
         captureRunnable = null
+        ARTrackingRuntime.setKeyboardPitchTracking(false)
         ARTrackingRuntime.removeListener(this)
         ARTrackingRuntime.stop(this)
         webView.stopLoading()
@@ -483,7 +487,8 @@ class ARSpaceActivity : ComponentActivity(), ARTrackingRuntime.Listener {
     }
 
     override fun onTrackingWorldPose(pose: WorldCameraPose) {
-        if (::scene.isInitialized && !isDestroyed) scene.setWorldCameraPose(pose)
+        // Room rotation is intentionally not applied to the scene. The active keyboard
+        // receives pitch-only head movement from HeadPoseTracker.
     }
 
     override fun onTrackingCameraStatus(status: String) {
