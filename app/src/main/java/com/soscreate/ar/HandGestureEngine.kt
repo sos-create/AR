@@ -389,6 +389,9 @@ class HandGestureEngine(
         val thumbExtensionClick = if (allowActions) {
             thumbExtensionClickController.update(
                 clickPose = clickCandidate,
+                foldedPose = landmarkPrediction?.let {
+                    it.name == "Pointing_Up" && it.confidence >= 0.48f
+                } == true,
                 handPresent = true
             )
         } else {
