@@ -26,6 +26,7 @@ object ARTrackingRuntime {
     @Volatile private var lastWorldPose: WorldCameraPose? = null
     @Volatile private var recenterRequest: (() -> Unit)? = null
     @Volatile private var pitchTrackingRequest: ((Boolean) -> Unit)? = null
+    @Volatile private var keyboardPitchTrackingEnabled = false
 
     fun addListener(listener: Listener) {
         listeners.addIfAbsent(listener)
@@ -83,9 +84,12 @@ object ARTrackingRuntime {
 
     fun setPitchTrackingAction(action: ((Boolean) -> Unit)?) {
         pitchTrackingRequest = action
+        // Apply the current UI state immediately when the foreground service starts.
+        action?.invoke(keyboardPitchTrackingEnabled)
     }
 
     fun setKeyboardPitchTracking(enabled: Boolean) {
+        keyboardPitchTrackingEnabled = enabled
         main.post { pitchTrackingRequest?.invoke(enabled) }
     }
 
