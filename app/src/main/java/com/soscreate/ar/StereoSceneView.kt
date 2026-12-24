@@ -1666,6 +1666,27 @@ class StereoSceneView(
         return shortened + "…"
     }
 
+    private fun browserSpatialWindow(): VrSpatialWindow? {
+        if (!browserWorldAnchored || !browserAnchorX.isFinite() ||
+            !browserAnchorY.isFinite() || !browserAnchorZ.isFinite()
+        ) return null
+        return VrSpatialWindow(
+            displayId = KEYBOARD_VIRTUAL_ID + 1,
+            packageName = "com.soscreate.ar.spatial-browser",
+            title = "Браузер",
+            bitmap = null,
+            anchorYaw = panelAnchorYaw,
+            anchorPitch = panelAnchorPitch,
+            scale = panelScale * 1.45f,
+            distance = 2.35f,
+            headLocked = false,
+            worldAnchored = true,
+            anchorX = browserAnchorX,
+            anchorY = browserAnchorY,
+            anchorZ = browserAnchorZ
+        )
+    }
+
     private fun panelRect(eye: RectF, leftEye: Boolean): RectF {
         val panelWidth = eye.width() * 0.90f * panelScale
         val panelHeight = panelWidth * 9f / 16f
@@ -1809,6 +1830,10 @@ class StereoSceneView(
         val worldAim = pointerWorldAim
         val worldRay = pointerWorldRay
         val keyboardHit = if (spatialKeyboard != null) findSpatialKeyboardHit() else null
+        val browserWindow = if (sceneKind == SceneKind.SPACE) browserSpatialWindow() else null
+        val browserHit = if (browserWindow != null && worldRay != null) {
+            SpatialWindowRaycaster.hitWorld(browserWindow, worldRay)
+        } else null
         val windowHit = if (sceneKind == SceneKind.SPACE && worldRay != null) {
             SpatialWindowRaycaster.nearestWorld(spatialWindows, worldRay)
                 ?: worldAim?.let { SpatialWindowRaycaster.nearest(spatialWindows.filterNot { w -> w.worldAnchored }, it, yaw, pitch) }
@@ -1820,6 +1845,14 @@ class StereoSceneView(
                 val keyboard = keyboardWindow()!!
                 val rect = spatialRect(keyboard, eye, leftEye)
                 (rect.left + keyboardHit.x * rect.width) to (rect.top + keyboardHit.y * rect.height)
+            }
+            windowHit != null && (browserHit == null || windowHit.second.distance <= browserHit.distance) -> {
+                val rect = spatialRect(windowHit.first, eye, leftEye)
+                (rect.left + windowHit.second.x * rect.width) to (rect.top + windowHit.second.y * rect.height)
+            }
+            browserHit != null && browserWindow != null -> {
+                val rect = panelRect(eye, leftEye)
+                (rect.left + browserHit.x * rect.width()) to (rect.top + browserHit.y * rect.height())
             }
             windowHit != null -> {
                 val rect = spatialRect(windowHit.first, eye, leftEye)
@@ -1982,6 +2015,16 @@ class StereoSceneView(
         } else null
         if (browserRayHit != null) {
             onPanelTap?.invoke(browserRayHit.x, browserRayHit.y)
+            return
+        }
+
+        val browserHit = if (browserWorldAnchored) {
+            val ray3d = pointerWorldRay
+            val browserWindow = browserSpatialWindow()
+            if (ray3d != null && browserWindow != null) SpatialWindowRaycaster.hitWorld(browserWindow, ray3d) else null
+        } else null
+        if (browserHit != null) {
+            onPanelTap?.invoke(browserHit.x, browserHit.y)
             return
         }
 
