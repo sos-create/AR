@@ -547,19 +547,38 @@ class StereoSceneView(
         return SpatialRayHit(rect.normalizedX(px), rect.normalizedY(py), keyboard.distance)
     }
 
+    private fun createSpatialKeyboardState(window: VrSpatialWindow) = VrSpatialKeyboardState(
+        displayId = window.displayId,
+        anchorYaw = if (window.headLocked) yaw else window.anchorYaw,
+        anchorPitch = (if (window.headLocked) pitch else window.anchorPitch) - KEYBOARD_PITCH_OFFSET,
+        distance = (window.distance * 0.90f).coerceIn(0.75f, 6f),
+        scale = 0.70f,
+        headLocked = window.headLocked
+    )
+
+    /** Show/hide the VR keyboard when Android reports focus in a virtual-display text field. */
+    fun setSpatialKeyboardVisible(displayId: Int?, visible: Boolean) {
+        post {
+            if (visible) {
+                val window = spatialWindows.firstOrNull {
+                    displayId == null || it.displayId == displayId
+                } ?: return@post
+                if (spatialKeyboard?.displayId != window.displayId) {
+                    spatialKeyboard = createSpatialKeyboardState(window)
+                }
+            } else if (displayId == null || spatialKeyboard?.displayId == displayId) {
+                spatialKeyboard = null
+            }
+            invalidate()
+        }
+    }
+
     private fun toggleSpatialKeyboard(window: VrSpatialWindow) {
         val existing = spatialKeyboard
         spatialKeyboard = if (existing?.displayId == window.displayId) {
             null
         } else {
-            VrSpatialKeyboardState(
-                displayId = window.displayId,
-                anchorYaw = if (window.headLocked) yaw else window.anchorYaw,
-                anchorPitch = (if (window.headLocked) pitch else window.anchorPitch) - KEYBOARD_PITCH_OFFSET,
-                distance = (window.distance * 0.90f).coerceIn(0.75f, 6f),
-                scale = 0.70f,
-                headLocked = window.headLocked
-            )
+            createSpatialKeyboardState(window)
         }
         invalidate()
     }

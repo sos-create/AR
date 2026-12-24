@@ -305,13 +305,19 @@ class HandGestureEngine(
         }
 
         val indexTip = pointerHand.getOrNull(8)
-        val thumbTip = pointerHand.getOrNull(4)
         val indexCursor = mapToVisibleCrop(
             bitmap,
             indexTip?.x() ?: 0.5f,
             indexTip?.y() ?: 0.5f
         )
-        val thumbCursor = thumbTip?.let { mapToVisibleCrop(bitmap, it.x(), it.y()) }
+        val thumbCursor = pointerHand.getOrNull(4)?.let { tip ->
+            val previousJoint = pointerHand.getOrNull(3)
+            val contactPoint = HandGestureLogic.extendThumbTip(
+                tip = HandPoint(tip.x(), tip.y(), tip.z()),
+                previousJoint = previousJoint?.let { HandPoint(it.x(), it.y(), it.z()) }
+            )
+            mapToVisibleCrop(bitmap, contactPoint.x, contactPoint.y)
+        }
 
         // Resolve the button transition before choosing coordinates. On the release frame
         // pinchActive is already false, but CLICK must still use the last thumb-tip position.

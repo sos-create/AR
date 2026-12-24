@@ -55,6 +55,23 @@ class HandGestureLogicTest {
     }
 
     @Test
+    fun thumbContactCursorExtendsPastLandmarkTowardThePhysicalTip() {
+        val point = HandGestureLogic.extendThumbTip(
+            tip = HandPoint(0.50f, 0.40f, 0.02f),
+            previousJoint = HandPoint(0.40f, 0.50f, 0.00f)
+        )
+        assertEquals(0.522f, point.x, 0.0001f)
+        assertEquals(0.378f, point.y, 0.0001f)
+        assertEquals(0.0244f, point.z, 0.0001f)
+    }
+
+    @Test
+    fun thumbContactCursorFallsBackToLandmarkWhenJointIsMissing() {
+        val tip = HandPoint(0.50f, 0.40f, 0.02f)
+        assertEquals(tip, HandGestureLogic.extendThumbTip(tip, null))
+    }
+
+    @Test
     fun pinchUsesPalmRelativeEnterAndExitThresholds() {
         assertFalse(HandGestureLogic.isPinching(0.34f, false))
         assertTrue(HandGestureLogic.isPinching(0.25f, false))

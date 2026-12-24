@@ -27,6 +27,21 @@ class VrKeyboardService : InputMethodService() {
     companion object {
         @Volatile
         private var activeService: VrKeyboardService? = null
+        @Volatile
+        private var lastKnownVisibility = false
+        @Volatile
+        private var spatialVisibilityListener: ((Boolean) -> Unit)? = null
+
+        /** The focused virtual-display editor controls the spatial keyboard overlay. */
+        fun setSpatialVisibilityListener(listener: ((Boolean) -> Unit)?) {
+            spatialVisibilityListener = listener
+            listener?.invoke(lastKnownVisibility)
+        }
+
+        private fun publishVisibility(visible: Boolean) {
+            lastKnownVisibility = visible
+            spatialVisibilityListener?.invoke(visible)
+        }
 
         /**
          * Called by the AR camera pipeline. Returns true only when the hand pointer
@@ -92,17 +107,20 @@ class VrKeyboardService : InputMethodService() {
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         inputViewVisible = true
+        publishVisibility(true)
         keyboardView?.invalidate()
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
         inputViewVisible = false
+        publishVisibility(false)
         keyboardView?.clearPointer()
         super.onFinishInputView(finishingInput)
     }
 
     override fun onWindowHidden() {
         inputViewVisible = false
+        publishVisibility(false)
         keyboardView?.clearPointer()
         super.onWindowHidden()
     }
@@ -137,6 +155,7 @@ class VrKeyboardService : InputMethodService() {
 
     override fun onDestroy() {
         inputViewVisible = false
+        publishVisibility(false)
         if (activeService === this) activeService = null
         keyboardView = null
         super.onDestroy()

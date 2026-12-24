@@ -89,6 +89,14 @@ class ARSpaceActivity : ComponentActivity(), ARTrackingRuntime.Listener {
         )
         setContentView(root)
 
+        VrKeyboardService.setSpatialVisibilityListener { visible ->
+            runOnUiThread {
+                if (::scene.isInitialized && !isFinishing && !isDestroyed) {
+                    scene.setSpatialKeyboardVisible(SpatialPanelController.focusedDisplay(), visible)
+                }
+            }
+        }
+
         scene.onExit = { finish() }
         scene.onClosePanel = { finish() }
         scene.onRecenter = { scene.prepareForHeadRecenter(); ARTrackingRuntime.recenter() }
@@ -184,6 +192,7 @@ class ARSpaceActivity : ComponentActivity(), ARTrackingRuntime.Listener {
         webView.destroy()
         panelBitmap?.recycle()
         panelBitmap = null
+        VrKeyboardService.setSpatialVisibilityListener(null)
         spatialWindowsListener?.let { SpatialPanelController.removeFrameListener(it) }
         spatialWindowsListener = null
         SpatialPanelController.closeAll()

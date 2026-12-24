@@ -19,6 +19,8 @@ class VrPanelHostService : IVrPanelHost.Stub {
     @Volatile private var baseContext: Context? = null
     private val displays = ConcurrentHashMap<Int, VirtualDisplay>()
     @Volatile private var errorText: String = ""
+    private var previousInputMethod: String? = null
+    private var inputMethodChangedByBridge = false
 
     constructor() : super()
 
@@ -63,7 +65,14 @@ class VrPanelHostService : IVrPanelHost.Stub {
             ) ?: error("Android не создал виртуальный дисплей")
             val displayId = virtual.display.displayId
             displays.put(displayId, virtual)?.release()
-            setImeFallbackPolicy(displayId)
+            try {
+                if (displays.size == 1) activateSpatialInputMethod()
+                setImeFallbackPolicy(displayId)
+            } catch (error: Throwable) {
+                displays.remove(displayId)?.release()
+                if (displays.isEmpty()) restorePreviousInputMethod()
+                throw error
+            }
             errorText = ""
             displayId
         } catch (e: Throwable) {
@@ -229,6 +238,55 @@ class VrPanelHostService : IVrPanelHost.Stub {
         }
     }
 
+    private fun runSystemCommand(vararg command: String): String {
+        val process = Runtime.getRuntime().exec(command)
+        val stdout = process.inputStream.bufferedReader().use { it.readText() }
+        val stderr = process.errorStream.bufferedReader().use { it.readText() }
+        val exitCode = process.waitFor()
+        val output = (stdout + "\n" + stderr).trim()
+        check(exitCode == 0) {
+            "${command.joinToString(" ")} завершилась с кодом $exitCode: $output"
+        }
+        return output
+    }
+
+    /**
+     * Temporarily selects the APK-bundled IME while spatial windows are open.
+     * Its input surface is transparent; the actual keybed is drawn by StereoSceneView.
+     */
+    private fun activateSpatialInputMethod() {
+        if (inputMethodChangedByBridge) return
+        val current = runSystemCommand("/system/bin/settings", "get", "secure", "default_input_method").trim()
+        if (current.isBlank() || current == "null" || current == VR_INPUT_METHOD) return
+
+        previousInputMethod = current
+        runSystemCommand("/system/bin/ime", "enable", VR_INPUT_METHOD)
+        try {
+            runSystemCommand("/system/bin/ime", "set", VR_INPUT_METHOD)
+            inputMethodChangedByBridge = true
+        } catch (error: Throwable) {
+            runCatching { runSystemCommand("/system/bin/ime", "set", current) }
+            previousInputMethod = null
+            throw error
+        }
+    }
+
+    /** Restore the user's former phone keyboard when the last VR app window closes. */
+    private fun restorePreviousInputMethod() {
+        if (!inputMethodChangedByBridge) return
+        val current = runCatching {
+            runSystemCommand("/system/bin/settings", "get", "secure", "default_input_method").trim()
+        }.getOrNull()
+        if (current == VR_INPUT_METHOD) {
+            previousInputMethod?.takeIf { it.isNotBlank() }?.let { previous ->
+                runCatching { runSystemCommand("/system/bin/ime", "set", previous) }
+                runCatching { runSystemCommand("/system/bin/ime", "disable", VR_INPUT_METHOD) }
+            }
+        }
+        previousInputMethod = null
+        inputMethodChangedByBridge = false
+    }
+
     private fun setImeFallbackPolicy(displayId: Int) {
         runCatching {
             val serviceManager = Class.forName("android.os.ServiceManager")
@@ -242,19 +300,19 @@ class VrPanelHostService : IVrPanelHost.Stub {
                 val method = windowManager.javaClass.methods.firstOrNull {
                     it.name == "setDisplayImePolicy" && it.parameterTypes.size == 2
                 }
-                val policy = if (Build.VERSION.SDK_INT >= 33) IME_POLICY_LOCAL else IME_POLICY_HIDE
-                method?.invoke(windowManager, displayId, policy)
+                method?.invoke(windowManager, displayId, IME_POLICY_LOCAL)
             } else {
                 val method = windowManager.javaClass.methods.firstOrNull {
                     it.name == "setShouldShowIme" && it.parameterTypes.size == 2
                 }
-                method?.invoke(windowManager, displayId, false)
+                method?.invoke(windowManager, displayId, true)
             }
         }
     }
 
     override fun releaseDisplay(displayId: Int) {
         runCatching { displays.remove(displayId)?.release() }
+        if (displays.isEmpty()) restorePreviousInputMethod()
     }
 
     override fun destroy() {
@@ -263,6 +321,7 @@ class VrPanelHostService : IVrPanelHost.Stub {
     }
 
     private companion object {
+        const val VR_INPUT_METHOD = "com.soscreate.ar/.VrKeyboardService"
         const val FLAG_PUBLIC = 1
         const val FLAG_PRESENTATION = 1 shl 1
         const val FLAG_OWN_CONTENT_ONLY = 1 shl 3

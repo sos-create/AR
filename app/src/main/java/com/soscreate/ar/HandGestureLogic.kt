@@ -12,6 +12,18 @@ object HandGestureLogic {
     const val PINCH_ENTER_RATIO = 0.30f
     const val PINCH_EXIT_RATIO = 0.46f
     const val MIN_GESTURE_CONFIDENCE = 0.62f
+    /** Extend the thumb cursor slightly beyond landmark 4 toward the physical fingertip. */
+    const val THUMB_TIP_EXTENSION = 0.22f
+
+    fun extendThumbTip(tip: HandPoint, previousJoint: HandPoint?): HandPoint {
+        if (previousJoint == null) return tip
+        val extension = THUMB_TIP_EXTENSION
+        return HandPoint(
+            x = tip.x + (tip.x - previousJoint.x) * extension,
+            y = tip.y + (tip.y - previousJoint.y) * extension,
+            z = tip.z + (tip.z - previousJoint.z) * extension
+        )
+    }
 
     fun mapToVisibleCrop(
         frameWidth: Int,
