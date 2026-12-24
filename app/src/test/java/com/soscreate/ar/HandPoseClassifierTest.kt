@@ -125,6 +125,20 @@ class HandPoseClassifierTest {
     }
 
     @Test
+    fun recognizesPointingClickWhenThumbExtendsAlongThePalmWidthAxis() {
+        val points = handPose(
+            index = FingerPose.EXTENDED,
+            middle = FingerPose.CURLED,
+            ring = FingerPose.CURLED,
+            little = FingerPose.CURLED
+        ).toMutableList()
+        points[2] = HandPoint(0.39f, 0.70f)
+        points[3] = HandPoint(0.29f, 0.695f)
+        points[4] = HandPoint(0.19f, 0.69f)
+        assertEquals("Pointing_Click", HandPoseClassifier.classify(points))
+    }
+
+    @Test
     fun rejectsBentThumbEvenWhenItsTipIsFarFromThePalm() {
         val points = handPose(
             index = FingerPose.EXTENDED,
