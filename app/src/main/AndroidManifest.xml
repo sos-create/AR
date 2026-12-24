@@ -48,6 +48,19 @@
         </service>
 
         <service
+            android:name=".VrKeyboardService"
+            android:label="AR Headset Keyboard"
+            android:permission="android.permission.BIND_INPUT_METHOD"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.view.InputMethod" />
+            </intent-filter>
+            <meta-data
+                android:name="android.view.im"
+                android:resource="@xml/vr_keyboard_method" />
+        </service>
+
+        <service
             android:name=".HandTrackingForegroundService"
             android:exported="false"
             android:foregroundServiceType="camera" />
