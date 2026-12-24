@@ -238,7 +238,7 @@ class ARSpaceActivity : ComponentActivity(), ARTrackingRuntime.Listener {
             override fun run() {
                 if (isFinishing || isDestroyed) return
                 capturePanel()
-                handler.postDelayed(this, 33L)
+                handler.postDelayed(this, 50L)
             }
         }
         captureRunnable = task
