@@ -52,7 +52,7 @@ object HandPoseClassifier {
         // the thumb's own 3D joint straightness and relative length, not its compass direction.
         if (index >= EXTENDED_SCORE && middle <= CURLED_SCORE &&
             ring <= CURLED_SCORE && little <= CURLED_SCORE &&
-            thumbExtended
+            thumbExtended && thumbOpenGap
         ) {
             val margin = minOf(
                 index - EXTENDED_SCORE,
@@ -60,6 +60,7 @@ object HandPoseClassifier {
                 CURLED_SCORE - ring,
                 CURLED_SCORE - little,
                 thumbSpan - THUMB_EXTENSION_RATIO,
+                thumbGap - THUMB_GAP_RATIO,
                 thumbStraightness - THUMB_EXTENDED_SCORE
             )
             return GesturePrediction("Pointing_Click", confidence(margin, 0.38f))
@@ -210,7 +211,7 @@ object HandPoseClassifier {
     // Real camera landmarks shorten and bend the thumb slightly as it turns toward
     // the lens. Tolerant 3D thresholds avoid missed natural extensions.
     private const val THUMB_EXTENSION_RATIO = 0.30f
-    private const val THUMB_GAP_RATIO = 0.15f
+    private const val THUMB_GAP_RATIO = 0.18f
     private const val THUMB_EXTENDED_SCORE = 0.40f
     private const val THUMB_EXTENDED_ANGLE_DEGREES = 144f
     private const val THUMB_CURLED_ANGLE_DEGREES = 126f
