@@ -27,12 +27,14 @@ class VrBridgeProvider : ContentProvider() {
             throw IllegalStateException("The supplied VR bridge Binder is already dead")
         }
 
-        synchronized(lock) {
-            hostBinder?.let { old ->
-                runCatching { old.unlinkToDeath(deathRecipient, 0) }
+        val recipient = IBinder.DeathRecipient {
+            synchronized(lock) {
+                if (hostBinder === candidate) hostBinder = null
             }
+        }
+        synchronized(lock) {
             hostBinder = candidate
-            runCatching { candidate.linkToDeath(deathRecipient, 0) }
+            runCatching { candidate.linkToDeath(recipient, 0) }
         }
         return Bundle().apply { putBoolean(EXTRA_ATTACHED, true) }
     }
@@ -50,10 +52,6 @@ class VrBridgeProvider : ContentProvider() {
 
         private val lock = Any()
         @Volatile private var hostBinder: IBinder? = null
-        private val deathRecipient = IBinder.DeathRecipient {
-            synchronized(lock) { hostBinder = null }
-        }
-
         fun currentBinder(): IBinder? =
             hostBinder?.takeIf { it.isBinderAlive }
     }
