@@ -84,22 +84,22 @@ class MainActivity : ComponentActivity() {
         addButton("VR-пространство с окнами Android-приложений") {
             startActivity(Intent(this, ARSpaceActivity::class.java))
         }
-        addButton("Установить / настроить Shizuku для окон") {
-            val installed = packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
-            if (installed != null) {
-                startActivity(installed)
-            } else {
-                startActivity(
-                    Intent(
-                        Intent.ACTION_VIEW,
-                        android.net.Uri.parse("https://shizuku.rikka.app/download/")
-                    )
-                )
+        addButton("Подключить встроенный системный мост") {
+            showBridgeSetupDialog()
+        }
+        addButton("Открыть настройки беспроводной отладки") {
+            runCatching {
+                startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
+            }.onFailure {
+                AlertDialog.Builder(this)
+                    .setMessage("Открой настройки Android → Для разработчиков → Беспроводная отладка.")
+                    .setPositiveButton("OK", null)
+                    .show()
             }
         }
         addCard(
-            "Настоящие окна приложений в VR",
-            "Чтобы запускать браузер, мессенджеры и другие сторонние Android-приложения прямо в стереосцене, установи Shizuku. На Android 11 и новее включи «Для разработчиков → Отладка по Wi‑Fi», запусти Shizuku через беспроводное сопряжение и выдай AR Headset разрешение. После этого открой VR-пространство и выбери приложения в быстром меню. После перезагрузки телефона службу Shizuku обычно нужно запускать снова."
+            "Настоящие окна Android-приложений в VR",
+            "Системный мост и ADB-клиент уже встроены в этот APK. Устанавливать Shizuku, Termux или отдельную клавиатуру не нужно. На Android 11+ один раз включи «Беспроводную отладку» в параметрах разработчика, открой «Сопряжение устройства с кодом», затем введи IP, порт и шестизначный код здесь. Также укажи текущий порт из главного экрана «Беспроводная отладка». AR сохранит ключ сопряжения и сможет запускать виртуальные окна без отдельного приложения. Android может отключать беспроводную отладку или менять порт после перезагрузки и смены Wi-Fi."
         )
         addButton("Смешанный режим: камера + виртуальное окно 16:9") {
             askForUrl()
@@ -241,12 +241,69 @@ class MainActivity : ComponentActivity() {
             "Курсор — кончик указательного пальца. Клик — быстро коснуться большим и указательным пальцами два раза; удержание — второе касание оставить зажатым. В центре окна удержание двигает его, у края — изменяет размер. Потеря руки из кадра отменяет удержание. Быстрое меню приложений: правая рука, мизинец, безымянный и средний согнуты, указательный вверх, большой горизонтально; удерживать 3 секунды. В меню выбирается приложение двойным касанием. Кулак прокручивает страницу, большой палец вверх центрирует взгляд, V-жест выходит из VR."
         )
         val note = TextView(this).apply {
-            text = "Важно: окна открываются на отдельных виртуальных дисплеях, а их изображение выводится в левую и правую линзы. Требуются Android 11+, Shizuku и разрешение пользователя; для скрытия системной IME от экрана телефона предпочтителен Android 12+. Камера и датчики продолжают работать через foreground-службу, пока открыто VR-пространство. Ориентация головы — 3DoF: это не SLAM и не позиционное 6DoF-отслеживание. На некоторых прошивках отдельные приложения могут блокировать запуск на виртуальных дисплеях."
+            text = "Важно: окна запускаются на отдельных виртуальных дисплеях. Нужен Android 11+ и одно системное подтверждение беспроводной отладки; сторонние APK для моста не требуются. Клавиатура включена в AR, но её выбор в настройках Android обязателен для системного Unicode-ввода. Камера и датчики продолжают работать через foreground-службу, пока открыто VR-пространство. Ориентация головы — 3DoF: это не SLAM и не позиционное 6DoF-отслеживание. Отдельные приложения с защитой от дополнительных дисплеев могут запрещать запуск в VR."
             textSize = 13f
             setTextColor(Color.rgb(184, 190, 211))
             setPadding(0, dp(8), 0, dp(4))
         }
         content.addView(note)
+    }
+
+    private fun showBridgeSetupDialog() {
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(8), dp(18), dp(4))
+        }
+        val help = TextView(this).apply {
+            text = "На телефоне открой: Для разработчиков → Беспроводная отладка → Сопряжение устройства с кодом. Введи IP, порт сопряжения и шестизначный код из этого окна. Порт подключения возьми с главного экрана «Беспроводная отладка»."
+            textSize = 13f
+            setTextColor(Color.rgb(190, 197, 218))
+            setPadding(0, 0, 0, dp(12))
+        }
+        panel.addView(help)
+
+        fun field(hintText: String, value: String, numeric: Boolean = false): EditText {
+            return EditText(this).apply {
+                hint = hintText
+                setSingleLine(true)
+                setText(value)
+                setTextColor(Color.WHITE)
+                setHintTextColor(Color.rgb(135, 143, 166))
+                if (numeric) inputType = android.text.InputType.TYPE_CLASS_NUMBER
+                panel.addView(this, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(7) })
+            }
+        }
+
+        val host = field("IP телефона", VrBridgeManager.suggestedHost())
+        val pairingPort = field("Порт сопряжения", "", numeric = true)
+        val pairingCode = field("Шестизначный код сопряжения", "", numeric = true).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
+        }
+        val connectPort = field("Порт беспроводной отладки", "", numeric = true)
+
+        AlertDialog.Builder(this)
+            .setTitle("Встроенный системный мост AR")
+            .setView(panel)
+            .setPositiveButton("Сопрячь и подключить") { _, _ ->
+                val settings = VrBridgeManager.PairingSettings(
+                    host = host.text.toString().trim(),
+                    pairingPort = pairingPort.text.toString().toIntOrNull() ?: -1,
+                    pairingCode = pairingCode.text.toString().trim(),
+                    connectPort = connectPort.text.toString().toIntOrNull() ?: -1
+                )
+                VrBridgeManager.pairAndStart(this, settings) { error ->
+                    AlertDialog.Builder(this)
+                        .setTitle(if (error == null) "Мост подключён" else "Не удалось подключить мост")
+                        .setMessage(error ?: "Сопряжение подтверждено. Встроенный системный мост AR запущен. Дополнительные приложения не устанавливались.")
+                        .setPositiveButton("OK", null)
+                        .show()
+                }
+            }
+            .setNegativeButton("Отмена", null)
+            .show()
     }
 
     private fun addCard(heading: String, description: String) {
@@ -384,7 +441,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             .setNegativeButton("Закрыть", null)
-            .setMessage("Откроется AR Space, а выбранное приложение появится отдельной стереопанелью в пространстве. Для сторонних приложений нужен запущенный Shizuku.")
+            .setMessage("Откроется AR Space, а выбранное приложение появится отдельной стереопанелью в пространстве. Сначала один раз подключи встроенный системный мост в главном меню AR.")
             .show()
     }
 
