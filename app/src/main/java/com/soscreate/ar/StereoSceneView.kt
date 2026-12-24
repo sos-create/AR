@@ -169,7 +169,7 @@ class StereoSceneView(
     private var lastHandX = 0f
     private var lastHandY = 0f
 
-    private var panelScale = 1f
+    private var panelScale = 1.12f
     private var panelOffsetX = 0f
     private var panelOffsetY = 0f
     private var panelAnchorYaw = 0f
@@ -418,7 +418,7 @@ class StereoSceneView(
             panelAnchorYaw = yaw
             panelAnchorPitch = pitch
         }
-        panelScale = 1f
+        panelScale = 1.12f
         panelOffsetX = 0f
         panelOffsetY = 0f
         syncBrowserKeyboardAnchor()
@@ -1845,7 +1845,7 @@ class StereoSceneView(
             bitmap = null,
             anchorYaw = panelAnchorYaw,
             anchorPitch = panelAnchorPitch,
-            scale = panelScale * 1.45f,
+            scale = panelScale * 1.55f,
             distance = 2.35f,
             headLocked = false,
             worldAnchored = true,
@@ -1859,14 +1859,14 @@ class StereoSceneView(
         val browserKeyboardVisible = sceneKind == SceneKind.SPACE &&
             panelFrame != null && spatialKeyboard?.displayId == BROWSER_KEYBOARD_DISPLAY_ID
         val panelFitScale = if (browserKeyboardVisible) 0.86f else 1f
-        val panelWidth = eye.width() * 0.90f * panelScale * panelFitScale
+        val panelWidth = eye.width() * 0.94f * panelScale * panelFitScale
         val panelHeight = panelWidth * 9f / 16f
         val headLocked = ARSettings.isPanelHeadLocked(context)
         val camera = worldCameraPose
         if (!headLocked && browserWorldAnchored && camera != null) {
             val rect = SpatialWindowGeometry.projectWorld(
                 eye.left, eye.top, eye.width(), eye.height(), camera,
-                browserAnchorX, browserAnchorY, browserAnchorZ, panelScale * 1.45f * panelFitScale, leftEye
+                browserAnchorX, browserAnchorY, browserAnchorZ, panelScale * 1.55f * panelFitScale, leftEye
             )
             val stereoShift = if (leftEye) -dp(1f) else dp(1f)
             val verticalOffset = if (browserKeyboardVisible) -eye.height() * 0.14f else 0f
@@ -2228,7 +2228,7 @@ class StereoSceneView(
             val browserWindow = VrSpatialWindow(
                 displayId = KEYBOARD_VIRTUAL_ID + 1, packageName = "browser", title = "Браузер",
                 bitmap = null, anchorYaw = panelAnchorYaw, anchorPitch = panelAnchorPitch,
-                scale = panelScale * 1.45f, distance = 2.35f, headLocked = false,
+                scale = panelScale * 1.55f, distance = 2.35f, headLocked = false,
                 worldAnchored = true, anchorX = browserAnchorX, anchorY = browserAnchorY, anchorZ = browserAnchorZ
             )
             SpatialWindowRaycaster.hitWorld(browserWindow, pointerWorldRay!!)
