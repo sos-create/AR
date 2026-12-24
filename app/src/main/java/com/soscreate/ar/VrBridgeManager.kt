@@ -155,10 +155,11 @@ object VrBridgeManager {
                     ?.takeIf { it.startsWith("/") && it.endsWith(".apk") && !it.contains("'") && !it.contains(" ") }
                     ?: throw IllegalStateException("Не удалось получить путь к установленному AR Headset. Переустанови основной APK.")
 
-                val startCommand = "if ! pidof $PROCESS_NAME >/dev/null 2>&1; then " +
+                val startCommand = "oldPid=\$(pidof $PROCESS_NAME 2>/dev/null); " +
+                    "if [ -n \"\$oldPid\" ]; then kill \$oldPid 2>/dev/null; sleep 1; fi; " +
                     "nohup env CLASSPATH='$apkPath' /system/bin/app_process -Djava.class.path='$apkPath' " +
                     "/system/bin --nice-name=$PROCESS_NAME $ENTRY_CLASS >/dev/null 2>&1 </dev/null & " +
-                    "fi; echo bridge-start-requested"
+                    "echo bridge-start-requested"
                 val startResult = client.shell(startCommand)
                 if (startResult.exitCode != 0 || !startResult.stdoutText.contains("bridge-start-requested")) {
                     throw IllegalStateException(
