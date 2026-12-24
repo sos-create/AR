@@ -43,6 +43,23 @@ object HandPoseClassifier {
         val thumbExtended = thumbSpan >= THUMB_EXTENSION_RATIO
         val thumbOpenGap = thumbGap >= THUMB_GAP_RATIO
 
+        // Straight index finger aims. Extending the thumb while the other fingers stay
+        // curled is the one-shot click pose, independent of how the hand is rotated.
+        if (index >= EXTENDED_SCORE && middle <= CURLED_SCORE &&
+            ring <= CURLED_SCORE && little <= CURLED_SCORE &&
+            thumbExtended && thumbOpenGap
+        ) {
+            val margin = minOf(
+                index - EXTENDED_SCORE,
+                CURLED_SCORE - middle,
+                CURLED_SCORE - ring,
+                CURLED_SCORE - little,
+                thumbSpan - THUMB_EXTENSION_RATIO,
+                thumbGap - THUMB_GAP_RATIO
+            )
+            return GesturePrediction("Pointing_Click", confidence(margin, 0.38f))
+        }
+
         // Judge the thumb against the 3D hand shape, not the top of the camera image.
         // This recognises a thumbs-up even when the wrist/palm is rolled or tilted.
         if (score.all { it <= CURLED_SCORE } && thumbExtended && thumbOpenGap) {
