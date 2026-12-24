@@ -233,12 +233,15 @@ class PinchRatioFilter(
  * frames are required before another click is armed, preventing repeats from landmark jitter.
  */
 class ThumbExtensionClickController(
+    private val enterFramesRequired: Int = 2,
     private val releaseFramesRequired: Int = 3
 ) {
     private var armed = true
+    private var clickFrames = 0
     private var releaseFrames = 0
 
     init {
+        require(enterFramesRequired >= 1)
         require(releaseFramesRequired >= 1)
     }
 
@@ -249,12 +252,17 @@ class ThumbExtensionClickController(
         }
         if (clickPose) {
             releaseFrames = 0
-            if (armed) {
+            if (!armed) return false
+            clickFrames++
+            if (clickFrames >= enterFramesRequired) {
                 armed = false
+                clickFrames = 0
                 return true
             }
             return false
         }
+
+        clickFrames = 0
         if (!armed) {
             releaseFrames++
             if (releaseFrames >= releaseFramesRequired) {
@@ -267,6 +275,7 @@ class ThumbExtensionClickController(
 
     fun reset() {
         armed = true
+        clickFrames = 0
         releaseFrames = 0
     }
 }
