@@ -18,15 +18,13 @@ class HandControlLogicTest {
     }
 
     @Test
-    fun secondContactHeldForTwoSecondsStartsGrabAndReleaseEndsIt() {
+    fun oneSustainedContactStartsGrabAndReleaseEndsIt() {
         val controller = PinchButtonController()
-        controller.update(true, true, 0L)
-        controller.update(false, true, 90L)
-        controller.update(true, true, 160L)
-        assertEquals(PinchButtonController.Signal.NONE, controller.update(true, true, 2_159L))
-        assertEquals(PinchButtonController.Signal.DOWN, controller.update(true, true, 2_160L))
+        assertEquals(PinchButtonController.Signal.NONE, controller.update(true, true, 0L))
+        assertEquals(PinchButtonController.Signal.NONE, controller.update(true, true, 419L))
+        assertEquals(PinchButtonController.Signal.DOWN, controller.update(true, true, 420L))
         assertTrue(controller.isHeld)
-        assertEquals(PinchButtonController.Signal.UP, controller.update(false, true, 2_200L))
+        assertEquals(PinchButtonController.Signal.UP, controller.update(false, true, 460L))
         assertFalse(controller.isHeld)
     }
 
