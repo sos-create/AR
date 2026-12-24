@@ -11,6 +11,11 @@ object QuickMenuGesture {
         return if (unmirroredBackCamera) mediaPipeLabel == "Left" else mediaPipeLabel == "Right"
     }
 
+    fun isAnatomicalLeftHand(mediaPipeLabel: String, unmirroredBackCamera: Boolean = true): Boolean {
+        // MediaPipe labels assume a mirrored selfie camera. On our rear camera they are swapped.
+        return if (unmirroredBackCamera) mediaPipeLabel == "Right" else mediaPipeLabel == "Left"
+    }
+
     fun matchesRightHandPose(
         mediaPipeLabel: String,
         points: List<HandPoint>,
