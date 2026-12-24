@@ -188,6 +188,7 @@ class StereoSceneView(
     private var clickMarkerUntilMs = 0L
     private var clickMarkerX = 0f
     private var clickMarkerY = 0f
+    private val worldClickAnchor = WorldCursorAnchor()
     private var twoHandsDetected = false
     private var lastActionTime = 0L
     private var lastRecenterTime = 0L
@@ -460,10 +461,13 @@ class StereoSceneView(
         pointerVisible = input.handCount > 0
         thumbContactActive = input.pinch
         if (input.buttonSignal == "CLICK") {
-            // The engine keeps x/y on the last thumb-tip frame for this release event.
+            // Freeze the click reticle at the exact world-space surface point that was hit.
+            // On 3DoF-only devices the normalized click coordinates below remain fixed instead.
+            val now = android.os.SystemClock.elapsedRealtime()
             clickMarkerX = input.x
             clickMarkerY = input.y
-            clickMarkerUntilMs = android.os.SystemClock.elapsedRealtime() + 420L
+            clickMarkerUntilMs = now + 420L
+            worldClickAnchor.latch(captureWorldClickPoint(), clickMarkerUntilMs)
         }
 
         detectedHandCount = input.handCount
@@ -1825,8 +1829,33 @@ class StereoSceneView(
         }
     }
 
+    private fun captureWorldClickPoint(): WorldCursorPoint? {
+        val camera = worldCameraPose ?: return null
+        val ray = pointerWorldRay ?: return null
+        val distances = ArrayList<Float>(3)
+
+        keyboardWindow()?.let { keyboard ->
+            SpatialWindowRaycaster.hitWorld(keyboard, ray)?.let { distances += it.distance }
+        }
+        browserSpatialWindow()?.let { browser ->
+            SpatialWindowRaycaster.hitWorld(browser, ray)?.let { distances += it.distance }
+        }
+        SpatialWindowRaycaster.nearestWorld(spatialWindows, ray)?.second?.let { distances += it.distance }
+
+        // If the user clicked empty space, freeze the reticle at its normal interaction depth.
+        val distance = distances.minOrNull()?.coerceIn(0.05f, 30f) ?: 2.35f
+        val point = WorldCursorPoint(
+            ray.originX + ray.directionX * distance,
+            ray.originY + ray.directionY * distance,
+            ray.originZ + ray.directionZ * distance
+        )
+        return point.takeIf { it.isFinite() && camera.x.isFinite() && camera.y.isFinite() && camera.z.isFinite() }
+    }
+
     private fun drawPointer(canvas: Canvas, eye: RectF, leftEye: Boolean) {
-        if (!pointerVisible) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        val frozenWorldPoint = worldClickAnchor.current(now)
+        if (!pointerVisible && frozenWorldPoint == null && now >= clickMarkerUntilMs) return
         val worldAim = pointerWorldAim
         val worldRay = pointerWorldRay
         val keyboardHit = if (spatialKeyboard != null) findSpatialKeyboardHit() else null
@@ -1840,7 +1869,17 @@ class StereoSceneView(
         } else if (sceneKind == SceneKind.SPACE && worldAim != null) {
             SpatialWindowRaycaster.nearest(spatialWindows, worldAim, yaw, pitch)
         } else null
-        val point = when {
+        val frozenScreenPoint = if (now < clickMarkerUntilMs && frozenWorldPoint == null) {
+            (eye.left + eye.width() * clickMarkerX.coerceIn(0f, 1f)) to
+                (eye.top + eye.height() * clickMarkerY.coerceIn(0f, 1f))
+        } else null
+        val frozenProjectedPoint = if (frozenWorldPoint != null && worldCameraPose != null) {
+            SpatialWindowGeometry.projectWorldPoint(
+                eye.left, eye.top, eye.width(), eye.height(), worldCameraPose!!,
+                frozenWorldPoint, leftEye
+            )
+        } else null
+        val point = frozenProjectedPoint ?: frozenScreenPoint ?: when {
             keyboardHit != null -> {
                 val keyboard = keyboardWindow()!!
                 val rect = spatialRect(keyboard, eye, leftEye)
@@ -1896,7 +1935,7 @@ class StereoSceneView(
         }
         val centerX = point.first
         val centerY = point.second
-        val contactVisual = pinchDetected || android.os.SystemClock.elapsedRealtime() < clickMarkerUntilMs
+        val contactVisual = pinchDetected || now < clickMarkerUntilMs
         fillPaint.color = if (contactVisual) {
             Color.argb(105, 255, 181, 65)
         } else {

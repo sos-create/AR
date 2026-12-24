@@ -89,6 +89,30 @@ object SpatialWindowGeometry {
         return SpatialWindowRect(centerX - halfWidthPx, centerY - halfHeightPx, centerX + halfWidthPx, centerY + halfHeightPx)
     }
 
+    /** Project one fixed point in the AR world onto one eye's image plane. */
+    fun projectWorldPoint(
+        eyeLeft: Float, eyeTop: Float, eyeWidth: Float, eyeHeight: Float,
+        camera: WorldCameraPose,
+        point: WorldCursorPoint,
+        leftEye: Boolean
+    ): Pair<Float, Float>? {
+        if (!point.isFinite()) return null
+        val dx = point.x - camera.x
+        val dy = point.y - camera.y
+        val dz = point.z - camera.z
+        val forward = camera.forward
+        val right = camera.right
+        val up = camera.up
+        val depth = dx * forward.x + dy * forward.y + dz * forward.z
+        if (!depth.isFinite() || depth <= 0.05f) return null
+        val localX = dx * right.x + dy * right.y + dz * right.z
+        val localY = dx * up.x + dy * up.y + dz * up.z
+        val x = eyeLeft + eyeWidth * 0.5f + (localX / depth) * eyeWidth * HORIZONTAL_FOV_FACTOR +
+            (if (leftEye) -1f else 1f) * eyeWidth * EYE_BASELINE_FACTOR * (REFERENCE_DISTANCE / depth)
+        val y = eyeTop + eyeHeight * 0.5f - (localY / depth) * eyeHeight * VERTICAL_FOV_FACTOR
+        return x to y
+    }
+
     /** Mesh vertices for a gently bowed screen. Android drawBitmapMesh expects row-major x/y pairs. */
     fun curvedMesh(rect: SpatialWindowRect, curvatureRadians: Float, columns: Int = 20): FloatArray {
         val safeColumns = columns.coerceAtLeast(2)
