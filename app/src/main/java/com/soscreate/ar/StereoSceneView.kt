@@ -213,11 +213,12 @@ class StereoSceneView(
     var onSpatialWindowPoseChanged: ((Int, Float, Float, Float, Boolean, Float, Float, Float) -> Unit)? = null
     var onSpatialKeyboardText: ((Int, String) -> Unit)? = null
 
-    private companion object {
-        const val KEYBOARD_VIRTUAL_ID = Int.MIN_VALUE + 41
-        const val KEYBOARD_PITCH_OFFSET = 28f
-        const val KEY_BACKSPACE = "__BACKSPACE__"
-        const val KEY_ENTER = "__ENTER__"
+    companion object {
+        const val BROWSER_KEYBOARD_DISPLAY_ID = Int.MIN_VALUE + 42
+        private const val KEYBOARD_VIRTUAL_ID = Int.MIN_VALUE + 41
+        private const val KEYBOARD_PITCH_OFFSET = 28f
+        private const val KEY_BACKSPACE = "__BACKSPACE__"
+        private const val KEY_ENTER = "__ENTER__"
     }
 
     init {
@@ -245,13 +246,15 @@ class StereoSceneView(
             spatialKeyboard = createSpatialKeyboardState(newlyOpened)
         } else {
             val keyboard = spatialKeyboard
-            if (keyboard != null) {
+            // Browser keybed is independent from virtual-display app windows. An empty
+            // app-window update must never silently remove the browser keybed.
+            if (keyboard != null && keyboard.displayId != BROWSER_KEYBOARD_DISPLAY_ID) {
                 val parent = windows.firstOrNull { it.displayId == keyboard.displayId }
                 if (parent == null) {
                     spatialKeyboard = null
                 } else {
-                    keyboard.anchorYaw = if (parent.headLocked) yaw else parent.anchorYaw
-                    keyboard.anchorPitch = (if (parent.headLocked) pitch else parent.anchorPitch) - KEYBOARD_PITCH_OFFSET
+                    keyboard.anchorYaw = parent.anchorYaw
+                    keyboard.anchorPitch = parent.anchorPitch - KEYBOARD_PITCH_OFFSET
                     keyboard.distance = (parent.distance * 0.90f).coerceIn(0.75f, 6f)
                     keyboard.headLocked = parent.headLocked
                     keyboard.worldAnchored = parent.worldAnchored
@@ -376,10 +379,6 @@ class StereoSceneView(
         yaw = newYaw
         pitch = newPitch
         roll = newRoll
-        spatialKeyboard?.takeIf { it.headLocked }?.let {
-            it.anchorYaw = newYaw
-            it.anchorPitch = newPitch - KEYBOARD_PITCH_OFFSET
-        }
         postInvalidateOnAnimation()
     }
 
@@ -414,28 +413,9 @@ class StereoSceneView(
     }
 
     fun resetPanel() {
-        worldCameraPose?.let { camera ->
-            if (!ARSettings.isPanelHeadLocked(context)) {
-                val f = camera.forward
-                browserAnchorX = camera.x + f.x * 2.35f
-                browserAnchorY = camera.y + f.y * 2.35f
-                browserAnchorZ = camera.z + f.z * 2.35f
-                browserWorldAnchored = true
-            }
-        }
-        panelScale = 1f
-        panelOffsetX = 0f
-        panelOffsetY = 0f
-        panelAnchorYaw = yaw
-        panelAnchorPitch = pitch
-        invalidate()
-    }
-
-    private fun togglePanelLock() {
-        val wasHeadLocked = ARSettings.isPanelHeadLocked(context)
-        if (!wasHeadLocked) {
-            panelAnchorYaw = yaw
-            panelAnchorPitch = pitch
+        if (ARSettings.isPanelHeadLocked(context)) {
+            panelAnchorYaw = 0f
+            panelAnchorPitch = 0f
             browserWorldAnchored = false
         } else {
             worldCameraPose?.let { camera ->
@@ -445,8 +425,34 @@ class StereoSceneView(
                 browserAnchorZ = camera.z + f.z * 2.35f
                 browserWorldAnchored = true
             }
+            panelAnchorYaw = yaw
+            panelAnchorPitch = pitch
+        }
+        panelScale = 1f
+        panelOffsetX = 0f
+        panelOffsetY = 0f
+        syncBrowserKeyboardAnchor()
+        invalidate()
+    }
+
+    private fun togglePanelLock() {
+        val wasHeadLocked = ARSettings.isPanelHeadLocked(context)
+        if (wasHeadLocked) {
+            panelAnchorYaw = SpatialWindowGeometry.shortestAngle(yaw + panelAnchorYaw)
+            panelAnchorPitch = (pitch + panelAnchorPitch).coerceIn(-82f, 82f)
+            worldAnchorPoint(panelAnchorYaw, panelAnchorPitch, 2.35f)?.let { position ->
+                browserAnchorX = position[0]
+                browserAnchorY = position[1]
+                browserAnchorZ = position[2]
+                browserWorldAnchored = true
+            }
+        } else {
+            panelAnchorYaw = SpatialWindowGeometry.shortestAngle(panelAnchorYaw - yaw)
+            panelAnchorPitch = (panelAnchorPitch - pitch).coerceIn(-82f, 82f)
+            browserWorldAnchored = false
         }
         ARSettings.setPanelHeadLocked(context, !wasHeadLocked)
+        syncBrowserKeyboardAnchor()
         invalidate()
     }
 
@@ -651,6 +657,20 @@ class StereoSceneView(
 
     private fun keyboardWindow(): VrSpatialWindow? {
         val state = spatialKeyboard ?: return null
+        if (state.displayId == BROWSER_KEYBOARD_DISPLAY_ID) {
+            return VrSpatialWindow(
+                displayId = KEYBOARD_VIRTUAL_ID,
+                packageName = "com.soscreate.ar.spatial-browser-keyboard",
+                title = "Клавиатура браузера",
+                bitmap = null,
+                anchorYaw = state.anchorYaw,
+                anchorPitch = state.anchorPitch,
+                scale = state.scale,
+                distance = state.distance,
+                curvature = 0.04f,
+                headLocked = state.headLocked
+            )
+        }
         if (spatialWindows.none { it.displayId == state.displayId }) return null
         return VrSpatialWindow(
             displayId = KEYBOARD_VIRTUAL_ID,
@@ -662,7 +682,7 @@ class StereoSceneView(
             scale = state.scale,
             distance = state.distance,
             curvature = 0.10f,
-            headLocked = false,
+            headLocked = state.headLocked,
             worldAnchored = state.worldAnchored,
             anchorX = state.anchorX, anchorY = state.anchorY, anchorZ = state.anchorZ
         )
@@ -692,8 +712,8 @@ class StereoSceneView(
 
     private fun createSpatialKeyboardState(window: VrSpatialWindow) = VrSpatialKeyboardState(
         displayId = window.displayId,
-        anchorYaw = if (window.headLocked) yaw else window.anchorYaw,
-        anchorPitch = (if (window.headLocked) pitch else window.anchorPitch) - KEYBOARD_PITCH_OFFSET,
+        anchorYaw = window.anchorYaw,
+        anchorPitch = window.anchorPitch - KEYBOARD_PITCH_OFFSET,
         distance = (window.distance * 0.90f).coerceIn(0.75f, 6f),
         scale = 0.90f,
         headLocked = window.headLocked,
@@ -702,6 +722,47 @@ class StereoSceneView(
         anchorY = if (window.worldAnchored) window.anchorY - worldUp(window).y * 0.82f else Float.NaN,
         anchorZ = if (window.worldAnchored) window.anchorZ - worldUp(window).z * 0.82f else Float.NaN
     )
+
+    private fun createBrowserKeyboardState() = VrSpatialKeyboardState(
+        displayId = BROWSER_KEYBOARD_DISPLAY_ID,
+        anchorYaw = panelAnchorYaw,
+        anchorPitch = (panelAnchorPitch - 26f).coerceIn(-78f, 78f),
+        distance = 2.35f,
+        scale = 0.90f,
+        headLocked = ARSettings.isPanelHeadLocked(context)
+    )
+
+    private fun syncBrowserKeyboardAnchor() {
+        val keyboard = spatialKeyboard?.takeIf { it.displayId == BROWSER_KEYBOARD_DISPLAY_ID } ?: return
+        keyboard.anchorYaw = panelAnchorYaw
+        keyboard.anchorPitch = (panelAnchorPitch - 26f).coerceIn(-78f, 78f)
+        keyboard.headLocked = ARSettings.isPanelHeadLocked(context)
+    }
+
+    /** Browser's WebView is not a virtual display: its keybed is drawn directly in this scene. */
+    fun setBrowserKeyboardVisible(visible: Boolean) {
+        post {
+            if (visible) {
+                if (spatialKeyboard?.displayId != BROWSER_KEYBOARD_DISPLAY_ID) {
+                    spatialKeyboard = createBrowserKeyboardState()
+                }
+                syncBrowserKeyboardAnchor()
+            } else if (spatialKeyboard?.displayId == BROWSER_KEYBOARD_DISPLAY_ID) {
+                spatialKeyboard = null
+            }
+            invalidate()
+        }
+    }
+
+    private fun toggleBrowserKeyboard() {
+        spatialKeyboard = if (spatialKeyboard?.displayId == BROWSER_KEYBOARD_DISPLAY_ID) {
+            null
+        } else {
+            createBrowserKeyboardState()
+        }
+        syncBrowserKeyboardAnchor()
+        invalidate()
+    }
 
     /** Show/hide the VR keyboard when Android reports focus in a virtual-display text field. */
     fun setSpatialKeyboardVisible(displayId: Int?, visible: Boolean) {
@@ -866,11 +927,6 @@ class StereoSceneView(
             }
             when (spatialGrabMode) {
                 SpatialGrabMode.MOVE -> {
-                    if (window.headLocked) {
-                        window.headLocked = false
-                        window.anchorYaw = yaw
-                        window.anchorPitch = pitch
-                    }
                     val previousAim = panelGrabLastWorldAim
                     val currentAim = pointerWorldAim
                     val yawDelta = if (previousAim != null && currentAim != null) {
@@ -881,7 +937,8 @@ class StereoSceneView(
                     } else -(y - panelGrabLastY) * 82f
                     val nextYaw = SpatialWindowGeometry.shortestAngle(window.anchorYaw + yawDelta)
                     val nextPitch = (window.anchorPitch + pitchDelta).coerceIn(-78f, 78f)
-                    val position = worldAnchorPoint(nextYaw, nextPitch, window.distance)
+                    val position = if (window.headLocked) null
+                        else worldAnchorPoint(nextYaw, nextPitch, window.distance)
                     onSpatialWindowPoseChanged?.invoke(
                         window.displayId, nextYaw, nextPitch, window.scale, window.headLocked,
                         position?.get(0) ?: if (window.worldAnchored) window.anchorX else Float.NaN,
@@ -923,29 +980,22 @@ class StereoSceneView(
         val eye = eyeRect(true)
         when (panelGrabMode) {
             PanelGrabMode.MOVE -> {
-                if (ARSettings.isPanelHeadLocked(context)) {
-                    panelAnchorYaw = yaw
-                    panelAnchorPitch = pitch
-                    ARSettings.setPanelHeadLocked(context, false)
-                    worldCameraPose?.let { camera ->
-                        val f = camera.forward
-                        browserAnchorX = camera.x + f.x * 2.35f
-                        browserAnchorY = camera.y + f.y * 2.35f
-                        browserAnchorZ = camera.z + f.z * 2.35f
-                        browserWorldAnchored = true
-                    }
-                }
                 panelAnchorYaw = SpatialAnchorLogic.shortestAngle(
                     panelAnchorYaw + (x - panelGrabLastX) * 105f, 0f
                 )
                 panelAnchorPitch = (panelAnchorPitch - (y - panelGrabLastY) * 82f).coerceIn(-82f, 82f)
-                worldAnchorPoint(panelAnchorYaw, panelAnchorPitch, 2.35f)?.let { position ->
-                    browserAnchorX = position[0]
-                    browserAnchorY = position[1]
-                    browserAnchorZ = position[2]
-                    browserWorldAnchored = true
-                    panelOffsetX = 0f
-                    panelOffsetY = 0f
+                syncBrowserKeyboardAnchor()
+                if (ARSettings.isPanelHeadLocked(context)) {
+                    browserWorldAnchored = false
+                } else {
+                    worldAnchorPoint(panelAnchorYaw, panelAnchorPitch, 2.35f)?.let { position ->
+                        browserAnchorX = position[0]
+                        browserAnchorY = position[1]
+                        browserAnchorZ = position[2]
+                        browserWorldAnchored = true
+                        panelOffsetX = 0f
+                        panelOffsetY = 0f
+                    }
                 }
             }
             PanelGrabMode.RESIZE -> {
@@ -1044,9 +1094,11 @@ class StereoSceneView(
         drawSpatialHud(canvas, eye)
         if (sceneKind == SceneKind.SPACE && spatialWindows.isNotEmpty()) {
             drawSpatialWindows(canvas, eye, leftEye)
-            if (spatialKeyboard != null) drawSpatialKeyboard(canvas, eye, leftEye)
         } else {
             drawPanel(canvas, panelRect(eye, leftEye))
+        }
+        if (sceneKind == SceneKind.SPACE && spatialKeyboard != null) {
+            drawSpatialKeyboard(canvas, eye, leftEye)
         }
         if (quickMenuVisible) drawQuickMenu(canvas, eye)
 
@@ -1258,6 +1310,27 @@ class StereoSceneView(
         }
         canvas.drawRoundRect(panel, dp(11f), dp(11f), panelBorder)
         drawWindowCloseButton(canvas, panel)
+        if (sceneKind == SceneKind.SPACE && image != null && !image.isRecycled) {
+            drawBrowserKeyboardButton(canvas, panel)
+        }
+    }
+
+    private fun drawBrowserKeyboardButton(canvas: Canvas, panel: RectF) {
+        val size = (panel.width() * 0.075f).coerceIn(dp(18f), dp(34f))
+        val margin = panel.width() * 0.018f
+        val right = panel.right - size - margin * 2.25f
+        val button = RectF(right - size, panel.top + margin, right, panel.top + margin + size)
+        fillPaint.color = if (spatialKeyboard?.displayId == BROWSER_KEYBOARD_DISPLAY_ID) {
+            Color.rgb(38, 185, 143)
+        } else {
+            Color.rgb(61, 72, 101)
+        }
+        canvas.drawRoundRect(button, size * 0.22f, size * 0.22f, fillPaint)
+        titlePaint.color = Color.WHITE
+        titlePaint.textAlign = Paint.Align.CENTER
+        titlePaint.textSize = size * 0.68f
+        canvas.drawText("К", button.centerX(), button.centerY() + titlePaint.textSize * 0.34f, titlePaint)
+        titlePaint.textAlign = Paint.Align.LEFT
     }
 
     private fun drawSpatialWindows(canvas: Canvas, eye: RectF, leftEye: Boolean) {
@@ -1713,28 +1786,37 @@ class StereoSceneView(
     }
 
     private fun panelRect(eye: RectF, leftEye: Boolean): RectF {
-        val panelWidth = eye.width() * 0.90f * panelScale
+        val browserKeyboardVisible = sceneKind == SceneKind.SPACE &&
+            panelFrame != null && spatialKeyboard?.displayId == BROWSER_KEYBOARD_DISPLAY_ID
+        val panelFitScale = if (browserKeyboardVisible) 0.86f else 1f
+        val panelWidth = eye.width() * 0.90f * panelScale * panelFitScale
         val panelHeight = panelWidth * 9f / 16f
         val headLocked = ARSettings.isPanelHeadLocked(context)
         val camera = worldCameraPose
         if (!headLocked && browserWorldAnchored && camera != null) {
             val rect = SpatialWindowGeometry.projectWorld(
                 eye.left, eye.top, eye.width(), eye.height(), camera,
-                browserAnchorX, browserAnchorY, browserAnchorZ, panelScale * 1.45f, leftEye
+                browserAnchorX, browserAnchorY, browserAnchorZ, panelScale * 1.45f * panelFitScale, leftEye
             )
             val stereoShift = if (leftEye) -dp(1f) else dp(1f)
-            return RectF(rect.left + panelOffsetX + stereoShift, rect.top + panelOffsetY,
-                rect.right + panelOffsetX + stereoShift, rect.bottom + panelOffsetY)
+            val verticalOffset = if (browserKeyboardVisible) -eye.height() * 0.14f else 0f
+            return RectF(
+                rect.left + panelOffsetX + stereoShift,
+                rect.top + panelOffsetY + verticalOffset,
+                rect.right + panelOffsetX + stereoShift,
+                rect.bottom + panelOffsetY + verticalOffset
+            )
         }
-        val anchorYaw = if (headLocked) yaw else panelAnchorYaw
-        val anchorPitch = if (headLocked) pitch else panelAnchorPitch
+        val anchorYaw = if (headLocked) yaw + panelAnchorYaw else panelAnchorYaw
+        val anchorPitch = if (headLocked) pitch + panelAnchorPitch else panelAnchorPitch
         val projection = SpatialAnchorLogic.project(
             anchorYaw = anchorYaw, headYaw = yaw, anchorPitch = anchorPitch, headPitch = pitch,
             width = eye.width(), height = eye.height()
         )
         val stereoShift = if (leftEye) -dp(1f) else dp(1f)
         val centerX = eye.left + projection.x + panelOffsetX + stereoShift
-        val centerY = eye.top + projection.y + panelOffsetY
+        val verticalOffset = if (browserKeyboardVisible) -eye.height() * 0.14f else 0f
+        val centerY = eye.top + projection.y + panelOffsetY + verticalOffset
         return RectF(centerX - panelWidth / 2f, centerY - panelHeight / 2f,
             centerX + panelWidth / 2f, centerY + panelHeight / 2f)
     }
@@ -2048,8 +2130,16 @@ class StereoSceneView(
                     hit.x >= 0.84f && hit.x < 0.92f && hit.y <= 0.16f -> toggleSpatialKeyboard(hit.window)
                     hit.x <= 0.15f && hit.y <= 0.16f -> {
                         val lock = !hit.window.headLocked
-                        val nextYaw = if (lock) yaw else hit.window.anchorYaw
-                        val nextPitch = if (lock) pitch else hit.window.anchorPitch
+                        val nextYaw = if (lock) {
+                            SpatialWindowGeometry.shortestAngle(hit.window.anchorYaw - yaw)
+                        } else {
+                            SpatialWindowGeometry.shortestAngle(yaw + hit.window.anchorYaw)
+                        }
+                        val nextPitch = if (lock) {
+                            (hit.window.anchorPitch - pitch).coerceIn(-78f, 78f)
+                        } else {
+                            (pitch + hit.window.anchorPitch).coerceIn(-78f, 78f)
+                        }
                         val position = if (lock) null else worldAnchorPoint(nextYaw, nextPitch, hit.window.distance)
                         onSpatialWindowPoseChanged?.invoke(
                             hit.window.displayId, nextYaw, nextPitch, hit.window.scale, lock,
@@ -2092,6 +2182,13 @@ class StereoSceneView(
         if (panel.contains(px, py) && panel.width() > 0f && panel.height() > 0f) {
             val nx = ((px - panel.left) / panel.width()).coerceIn(0f, 1f)
             val ny = ((py - panel.top) / panel.height()).coerceIn(0f, 1f)
+
+            if (sceneKind == SceneKind.SPACE && panelFrame != null &&
+                nx >= 0.80f && nx < 0.90f && ny <= 0.15f
+            ) {
+                toggleBrowserKeyboard()
+                return
+            }
 
             // Every virtual window has its own close control in the title corner.
             if (nx >= 0.90f && ny <= 0.15f) {

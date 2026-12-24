@@ -31,8 +31,8 @@ object SpatialWindowRaycaster {
         headYaw: Float,
         headPitch: Float
     ): SpatialRayHit? {
-        val anchorYaw = if (window.headLocked) headYaw else window.anchorYaw
-        val anchorPitch = if (window.headLocked) headPitch else window.anchorPitch
+        val anchorYaw = if (window.headLocked) headYaw + window.anchorYaw else window.anchorYaw
+        val anchorPitch = if (window.headLocked) headPitch + window.anchorPitch else window.anchorPitch
         val yaw = radians(anchorYaw)
         val pitch = radians(anchorPitch)
         val rayYaw = radians(rayAim.yaw)

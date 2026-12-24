@@ -42,8 +42,10 @@ object SpatialWindowGeometry {
         leftEye: Boolean
     ): SpatialWindowRect {
         val safeDistance = distance.coerceIn(0.75f, 8f)
-        val yawDelta = if (headLocked) 0f else shortestAngle(anchorYaw - headYaw)
-        val pitchDelta = if (headLocked) 0f else (anchorPitch - headPitch).coerceIn(-75f, 75f)
+        // Head-locked anchors are offsets from the current gaze; gesture movement changes
+        // the offsets but never strands the panel at an old world-space position.
+        val yawDelta = if (headLocked) anchorYaw else shortestAngle(anchorYaw - headYaw)
+        val pitchDelta = if (headLocked) anchorPitch else (anchorPitch - headPitch).coerceIn(-75f, 75f)
         val yawRadians = yawDelta * PI.toFloat() / 180f
         val pitchRadians = pitchDelta * PI.toFloat() / 180f
         val depthScale = (REFERENCE_DISTANCE / safeDistance).coerceIn(0.42f, 1.65f)

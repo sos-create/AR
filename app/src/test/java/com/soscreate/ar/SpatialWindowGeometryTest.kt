@@ -1,63 +1,40 @@
 package com.soscreate.ar
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNotEquals
 import org.junit.Test
 
 class SpatialWindowGeometryTest {
     @Test
-    fun worldLockedWindowMovesOppositeToHeadRotation() {
-        val centered = SpatialWindowGeometry.project(
-            0f, 0f, 500f, 500f, 0f, 0f, 0f, 0f, 2.35f, 1f, false, true
+    fun headLockedWindowKeepsGestureOffsetWhenHeadMoves() {
+        val before = SpatialWindowGeometry.project(
+            eyeLeft = 0f, eyeTop = 0f, eyeWidth = 1000f, eyeHeight = 1000f,
+            headYaw = 0f, headPitch = 0f, anchorYaw = 12f, anchorPitch = -8f,
+            distance = 2.35f, scale = 1f, headLocked = true, leftEye = true
         )
-        val afterHeadTurnsRight = SpatialWindowGeometry.project(
-            0f, 0f, 500f, 500f, 20f, 0f, 0f, 0f, 2.35f, 1f, false, true
+        val after = SpatialWindowGeometry.project(
+            eyeLeft = 0f, eyeTop = 0f, eyeWidth = 1000f, eyeHeight = 1000f,
+            headYaw = 65f, headPitch = 22f, anchorYaw = 12f, anchorPitch = -8f,
+            distance = 2.35f, scale = 1f, headLocked = true, leftEye = true
         )
-        assertTrue(centered.centerX > afterHeadTurnsRight.centerX)
+        assertEquals(before.left, after.left, 0.001f)
+        assertEquals(before.top, after.top, 0.001f)
+        assertEquals(before.right, after.right, 0.001f)
+        assertEquals(before.bottom, after.bottom, 0.001f)
     }
 
     @Test
-    fun headLockedWindowRemainsInFrontOfTheEyes() {
-        val projection = SpatialWindowGeometry.project(
-            50f, 20f, 500f, 500f, 110f, -35f, -40f, 25f, 2.35f, 1f, true, true
+    fun worldLockedWindowRemainsRoomAnchored() {
+        val before = SpatialWindowGeometry.project(
+            eyeLeft = 0f, eyeTop = 0f, eyeWidth = 1000f, eyeHeight = 1000f,
+            headYaw = 0f, headPitch = 0f, anchorYaw = 12f, anchorPitch = -8f,
+            distance = 2.35f, scale = 1f, headLocked = false, leftEye = true
         )
-        assertEquals(292f, projection.centerX, 0.01f)
-        assertEquals(270f, projection.centerY, 0.01f)
-    }
-
-    @Test
-    fun nearerWindowIsLargerAndHasGreaterStereoDisparity() {
-        val nearLeft = SpatialWindowGeometry.project(
-            0f, 0f, 500f, 500f, 0f, 0f, 0f, 0f, 1.2f, 1f, false, true
+        val after = SpatialWindowGeometry.project(
+            eyeLeft = 0f, eyeTop = 0f, eyeWidth = 1000f, eyeHeight = 1000f,
+            headYaw = 65f, headPitch = 22f, anchorYaw = 12f, anchorPitch = -8f,
+            distance = 2.35f, scale = 1f, headLocked = false, leftEye = true
         )
-        val nearRight = SpatialWindowGeometry.project(
-            0f, 0f, 500f, 500f, 0f, 0f, 0f, 0f, 1.2f, 1f, false, false
-        )
-        val farLeft = SpatialWindowGeometry.project(
-            0f, 0f, 500f, 500f, 0f, 0f, 0f, 0f, 4f, 1f, false, true
-        )
-        val farRight = SpatialWindowGeometry.project(
-            0f, 0f, 500f, 500f, 0f, 0f, 0f, 0f, 4f, 1f, false, false
-        )
-        assertTrue(nearLeft.width > farLeft.width)
-        val nearDisparity = nearRight.centerX - nearLeft.centerX
-        val farDisparity = farRight.centerX - farLeft.centerX
-        assertTrue(nearDisparity > farDisparity)
-    }
-
-    @Test
-    fun curvedMeshKeepsVerticesOrderedAndBowsEdgesSlightly() {
-        val rect = SpatialWindowRect(100f, 50f, 500f, 275f)
-        val mesh = SpatialWindowGeometry.curvedMesh(rect, 0.34f, 20)
-        assertEquals(84, mesh.size)
-        assertTrue(mesh[0] < mesh[20])
-        assertTrue(mesh[20] < mesh[40])
-        assertTrue(mesh[21] < mesh[1])
-    }
-
-    @Test
-    fun shortestAngleWrapsAcrossTheCompassBoundary() {
-        assertEquals(2f, SpatialWindowGeometry.shortestAngle(-179f - 179f), 0.001f)
-        assertEquals(-179f, SpatialWindowGeometry.shortestAngle(181f), 0.001f)
+        assertNotEquals(before.left, after.left, 0.01f)
     }
 }

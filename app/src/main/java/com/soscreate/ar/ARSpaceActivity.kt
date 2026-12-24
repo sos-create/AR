@@ -20,6 +20,8 @@ import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import android.view.WindowManager
+import org.json.JSONObject
 import androidx.activity.ComponentActivity
 import androidx.core.content.ContextCompat
 import kotlin.math.min
@@ -51,6 +53,14 @@ class ARSpaceActivity : ComponentActivity(), ARTrackingRuntime.Listener {
         super.onCreate(savedInstanceState)
         requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         hideSystemUi()
+        // The AR scene renders its own virtual keyboard. Do not let the phone IME
+        // appear over the headset display or resize the VR scene.
+        window.setSoftInputMode(
+            WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN or
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+        )
+        // Upgrade existing installs that still had the browser stored in room coordinates.
+        ARSettings.setPanelHeadLocked(this, true)
 
         root = FrameLayout(this)
 
@@ -136,12 +146,15 @@ class ARSpaceActivity : ComponentActivity(), ARTrackingRuntime.Listener {
             SpatialPanelController.updatePose(displayId, anchorYaw, anchorPitch, scale, headLocked, anchorX, anchorY, anchorZ)
         }
         scene.onSpatialKeyboardText = { displayId, value ->
-            // Type straight into the selected virtual display. This does not depend on
-            // Android showing its on-screen keyboard or on an active IME InputConnection.
-            when (value) {
-                "__BACKSPACE__" -> SpatialPanelController.sendKey(displayId, KeyEvent.KEYCODE_DEL)
-                "__ENTER__" -> SpatialPanelController.sendKey(displayId, KeyEvent.KEYCODE_ENTER)
-                else -> SpatialPanelController.sendText(displayId, value)
+            if (displayId == StereoSceneView.BROWSER_KEYBOARD_DISPLAY_ID) {
+                sendBrowserKeyboardText(value)
+            } else {
+                // App-window typing is injected into its own virtual display.
+                when (value) {
+                    "__BACKSPACE__" -> SpatialPanelController.sendKey(displayId, KeyEvent.KEYCODE_DEL)
+                    "__ENTER__" -> SpatialPanelController.sendKey(displayId, KeyEvent.KEYCODE_ENTER)
+                    else -> SpatialPanelController.sendText(displayId, value)
+                }
             }
         }
         spatialWindowsListener = { windows ->
@@ -246,6 +259,7 @@ class ARSpaceActivity : ComponentActivity(), ARTrackingRuntime.Listener {
     private fun openBrowser(requestedUrl: String? = null) {
         browserVisible = true
         webView.visibility = View.VISIBLE
+        scene.setBrowserKeyboardVisible(true)
         scene.clearPanelFrame()
 
         val requested = requestedUrl?.trim().orEmpty()
@@ -265,6 +279,7 @@ class ARSpaceActivity : ComponentActivity(), ARTrackingRuntime.Listener {
 
     private fun hideBrowserPanel() {
         browserVisible = false
+        scene.setBrowserKeyboardVisible(false)
         captureRunnable?.let(handler::removeCallbacks)
         captureRunnable = null
         webView.stopLoading()
@@ -306,9 +321,84 @@ class ARSpaceActivity : ComponentActivity(), ARTrackingRuntime.Listener {
         }
     }
 
+    /**
+     * Inserts text directly into the focused WebView element. This deliberately does not
+     * depend on Android IME visibility or KeyCharacterMap (which misses Cyrillic on some ROMs).
+     */
+    private fun sendBrowserKeyboardText(value: String) {
+        if (!browserVisible || !::webView.isInitialized || webView.visibility != View.VISIBLE) return
+        val argument = JSONObject.quote(value)
+        val script = """
+            (function(value) {
+                var element = document.activeElement;
+                if (!element || element === document.body || element === document.documentElement) return;
+                function keyEvent(type, key) {
+                    var event = new KeyboardEvent(type, { key: key, bubbles: true, cancelable: true });
+                    element.dispatchEvent(event);
+                    return event;
+                }
+                function inputEvent(data, inputType) {
+                    var event;
+                    try {
+                        event = new InputEvent('input', {
+                            bubbles: true, data: data, inputType: inputType
+                        });
+                    } catch (error) {
+                        event = new Event('input', { bubbles: true });
+                    }
+                    element.dispatchEvent(event);
+                }
+                if (value === '__BACKSPACE__') {
+                    keyEvent('keydown', 'Backspace');
+                    if (element.isContentEditable) {
+                        document.execCommand('delete', false);
+                    } else if (typeof element.setRangeText === 'function') {
+                        var start = element.selectionStart || 0;
+                        var end = element.selectionEnd || start;
+                        if (start === end && start > 0) start--;
+                        element.setRangeText('', start, end, 'end');
+                        inputEvent(null, 'deleteContentBackward');
+                    }
+                    keyEvent('keyup', 'Backspace');
+                    return;
+                }
+                if (value === '__ENTER__') {
+                    var enter = keyEvent('keydown', 'Enter');
+                    if (element.tagName === 'TEXTAREA') {
+                        var start = element.selectionStart || 0;
+                        var end = element.selectionEnd || start;
+                        element.setRangeText('\n', start, end, 'end');
+                        inputEvent('\n', 'insertLineBreak');
+                    } else if (element.isContentEditable) {
+                        document.execCommand('insertLineBreak', false);
+                    } else if (element.form && !enter.defaultPrevented) {
+                        if (typeof element.form.requestSubmit === 'function') element.form.requestSubmit();
+                        else element.form.submit();
+                    }
+                    keyEvent('keyup', 'Enter');
+                    return;
+                }
+                keyEvent('keydown', value);
+                if (element.isContentEditable) {
+                    document.execCommand('insertText', false, value);
+                } else if (typeof element.setRangeText === 'function') {
+                    var start = element.selectionStart || 0;
+                    var end = element.selectionEnd || start;
+                    element.setRangeText(value, start, end, 'end');
+                    inputEvent(value, 'insertText');
+                } else {
+                    document.execCommand('insertText', false, value);
+                }
+                keyEvent('keyup', value);
+            })(""" + argument + """);
+        """.trimIndent()
+        webView.evaluateJavascript(script, null)
+    }
+
     private fun dispatchWebTap(x: Float, y: Float) {
         if (!browserVisible || !::webView.isInitialized || webView.width <= 0 || webView.height <= 0) return
 
+        webView.requestFocus()
         val px = x.coerceIn(0f, 1f) * webView.width
         val py = y.coerceIn(0f, 1f) * webView.height
         val now = android.os.SystemClock.uptimeMillis()

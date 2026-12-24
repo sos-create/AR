@@ -152,10 +152,7 @@ object SpatialPanelController {
 
         val prefs = activity.getSharedPreferences("spatial_window_poses", Context.MODE_PRIVATE)
         val pose = prefs.getString("pose_${pending.packageName}", null)?.split(',')
-        val savedYaw = pose?.getOrNull(0)?.toFloatOrNull()
-        val savedPitch = pose?.getOrNull(1)?.toFloatOrNull()
         val savedScale = pose?.getOrNull(2)?.toFloatOrNull()
-        val savedHeadLocked = pose?.getOrNull(3)?.toBooleanStrictOrNull() ?: false
         val spread = when (currentCount) {
             0 -> 0f
             1 -> 18f
@@ -166,21 +163,15 @@ object SpatialPanelController {
             packageName = pending.packageName,
             title = pending.title,
             bitmap = null,
-            anchorYaw = if (pending.cameraPose != null) pending.headYaw + spread else savedYaw ?: (pending.headYaw + spread),
-            anchorPitch = if (pending.cameraPose != null) pending.headPitch else savedPitch ?: pending.headPitch,
+            // App windows follow the viewer by default. The stored angles are offsets
+            // from the gaze, not room-fixed ARCore anchors.
+            anchorYaw = spread,
+            anchorPitch = 0f,
             scale = (savedScale ?: 1f).coerceIn(0.55f, 1.6f),
             distance = if (currentCount == 0) 2.25f else 2.45f,
-            headLocked = savedHeadLocked,
-            worldAnchored = pending.cameraPose != null && !savedHeadLocked
-        ).also { created ->
-            val camera = pending.cameraPose
-            if (camera != null && !savedHeadLocked) {
-                val direction = CameraRayGeometry.direction(WorldAim(created.anchorYaw, created.anchorPitch))
-                created.anchorX = camera.x + direction.x * created.distance
-                created.anchorY = camera.y + direction.y * created.distance
-                created.anchorZ = camera.z + direction.z * created.distance
-            }
-        }
+            headLocked = true,
+            worldAnchored = false
+        )
 
         io.execute {
             val displayId = runCatching {
