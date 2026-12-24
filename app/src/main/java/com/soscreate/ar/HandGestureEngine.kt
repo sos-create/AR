@@ -67,7 +67,7 @@ class HandGestureEngine(
     private val gestureConfidenceFilter = HandGestureConfidence()
     private val pinchRatioFilter = PinchRatioFilter()
     private val pinchButtonController = PinchButtonController()
-    private val thumbExtensionClickController = ThumbExtensionClickController()
+    private val contactClickController = ContactClickController()
     private val quickMenuHoldDetector = QuickMenuHoldDetector(3_000L, 180L)
 
     private var calibrationActive = ARSettings.isOwnerHandCalibrationRequested(appContext)
@@ -375,38 +375,34 @@ class HandGestureEngine(
             gestureConfidenceFilter.reset()
             ""
         }
-        // A clear landmark-level click pose bypasses the slower general gesture vote.
-        // The click controller still requires two consecutive frames and three folded
-        // frames before another tap can be emitted.
+        // A middle/ring fingertip contact is the dedicated one-shot click pose.
+        // Two stable contact frames create one click; separation re-arms the next click.
         val clickCandidate = allowActions && (
             landmarkPrediction?.let {
-                it.name == "Pointing_Click" && it.confidence >= 0.48f
+                it.name == "Middle_Ring_Click" && it.confidence >= 0.48f
             } == true
         )
-        val gesture = if (clickCandidate) "Pointing_Click" else stableGesture
+        val gesture = if (clickCandidate) "Middle_Ring_Click" else stableGesture
         val gestureConfidence = prediction?.confidence ?: 0f
 
-        val thumbExtensionClick = if (allowActions) {
-            thumbExtensionClickController.update(
-                clickPose = clickCandidate,
-                foldedPose = landmarkPrediction?.let {
-                    it.name == "Pointing_Up" && it.confidence >= 0.48f
-                } == true,
+        val contactClick = if (allowActions) {
+            contactClickController.update(
+                contactPose = clickCandidate,
                 handPresent = true
             )
         } else {
-            thumbExtensionClickController.reset()
+            contactClickController.reset()
             false
         }
-        val buttonSignal = if (thumbExtensionClick) {
+        val buttonSignal = if (contactClick) {
             pinchButtonController.reset()
             PinchButtonController.Signal.CLICK
         } else {
             pinchButtonSignal
         }
 
-        // New-gesture clicks are always positioned at the index fingertip.
-        val cursor = if (thumbExtensionClick) {
+        // A one-shot click is aimed at the index fingertip; a drag stays on the thumb pad.
+        val cursor = if (contactClick) {
             indexCursor
         } else {
             pinchCursorAnchor.resolve(
@@ -522,7 +518,7 @@ class HandGestureEngine(
         activeHandSide = ""
         gestureConfidenceFilter.reset()
         pinchRatioFilter.reset()
-        thumbExtensionClickController.reset()
+        contactClickController.reset()
         quickMenuHoldDetector.update(false, SystemClock.elapsedRealtime())
         val buttonSignal = pinchButtonController.update(
             contact = false,
