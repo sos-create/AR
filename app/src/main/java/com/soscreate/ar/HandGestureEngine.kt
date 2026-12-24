@@ -414,34 +414,12 @@ class HandGestureEngine(
             gestureConfidenceFilter.reset()
             ""
         }
-        // A middle/ring fingertip contact is the dedicated one-shot click pose.
-        // Two stable contact frames create one click; separation re-arms the next click.
-        val clickCandidate = allowActions && (
-            landmarkPrediction?.let {
-                it.name == "Middle_Ring_Click" && it.confidence >= 0.48f
-            } == true
-        )
-        val gesture = if (clickCandidate) "Middle_Ring_Click" else stableGesture
-        val gestureConfidence = prediction?.confidence ?: 0f
+        // Index-to-thumb pinch controls clicks and holds. The double-tap controller emits
+        // CLICK after the second release; a single sustained contact emits DOWN/UP.
+        val buttonSignal = pinchButtonSignal
 
-        val contactClick = if (allowActions) {
-            contactClickController.update(
-                contactPose = clickCandidate,
-                handPresent = true
-            )
-        } else {
-            contactClickController.reset()
-            false
-        }
-        val buttonSignal = if (contactClick) {
-            pinchButtonController.reset()
-            PinchButtonController.Signal.CLICK
-        } else {
-            pinchButtonSignal
-        }
-
-        // A one-shot click is aimed at the index fingertip; a drag stays on the thumb pad.
-        val cursor = if (contactClick) {
+        // Keep the cursor on the index fingertip for taps and anchor held drags to the thumb pad.
+        val cursor = if (buttonSignal == PinchButtonController.Signal.CLICK) {
             indexCursor
         } else {
             pinchCursorAnchor.resolve(
