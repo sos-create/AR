@@ -129,10 +129,10 @@ class HandGestureLogicTest {
         assertFalse(controller.update(clickPose = true))
         assertTrue(controller.update(clickPose = true))
 
-        // Folding the thumb is only the release/re-arm movement, never another click.
+        // A short fold is not enough; only three uninterrupted folded frames re-arm the click.
         repeat(2) { assertFalse(controller.update(clickPose = false, foldedPose = true)) }
         assertFalse(controller.update(clickPose = true))
-        assertFalse(controller.update(clickPose = false, foldedPose = true))
+        repeat(3) { assertFalse(controller.update(clickPose = false, foldedPose = true)) }
         assertFalse(controller.update(clickPose = true))
         assertTrue(controller.update(clickPose = true))
     }
