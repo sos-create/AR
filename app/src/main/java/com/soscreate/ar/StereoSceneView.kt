@@ -140,6 +140,8 @@ class StereoSceneView(
     private var cameraFrame: Bitmap? = null
     private var panelFrame: Bitmap? = null
     private var spatialWindows: List<VrSpatialWindow> = emptyList()
+    private val spatialMeshCache = HashMap<Int, FloatArray>()
+    private val reusableWindowOutlinePath = android.graphics.Path()
     private var customBackground: Bitmap? = loadCustomBackground()
 
     private var yaw = 0f
@@ -255,6 +257,8 @@ class StereoSceneView(
         val previousIds = spatialWindows.map { it.displayId }.toHashSet()
         val newlyOpened = windows.firstOrNull { it.displayId !in previousIds }
         spatialWindows = windows
+        val liveIds = windows.map { it.displayId }.toHashSet()
+        spatialMeshCache.keys.retainAll(liveIds)
 
         // The custom keybed is part of the spatial scene, not the Android IME window.
         // Show it as soon as a new virtual app window appears; the K title-bar control
@@ -1386,7 +1390,10 @@ class StereoSceneView(
             val bounds = RectF(rect.left, rect.top, rect.right, rect.bottom)
             val bitmap = window.bitmap
             // Reuse one mesh for the bitmap and border; avoid duplicate array allocation.
-            val mesh = SpatialWindowGeometry.curvedMesh(rect, window.curvature, 20)
+            val mesh = SpatialWindowGeometry.curvedMesh(
+                rect, window.curvature, 20, spatialMeshCache[window.displayId]
+            )
+            spatialMeshCache[window.displayId] = mesh
             if (bitmap != null && !bitmap.isRecycled) {
                 canvas.drawBitmapMesh(bitmap, 20, 1, mesh, 0, null, 0, bitmapPaint)
             } else {
@@ -1396,7 +1403,8 @@ class StereoSceneView(
                 canvas.drawText("Загрузка окна…", bounds.left + bounds.width() * 0.08f, bounds.centerY(), hintPaint)
             }
 
-            val path = android.graphics.Path()
+            val path = reusableWindowOutlinePath
+            path.reset()
             path.moveTo(mesh[0], mesh[1])
             for (column in 1..20) path.lineTo(mesh[column * 2], mesh[column * 2 + 1])
             val bottomStart = 21 * 2
