@@ -28,6 +28,26 @@ class SpatialAnchorLogicTest {
     }
 
     @Test
+    fun verticalAnchorPitchIsClampedToComfortableUpperAndLowerLimits() {
+        assertEquals(
+            SpatialAnchorLogic.MAX_ANCHOR_PITCH_DEGREES,
+            SpatialAnchorLogic.clampAnchorPitch(90f),
+            0.001f
+        )
+        assertEquals(
+            -SpatialAnchorLogic.MAX_ANCHOR_PITCH_DEGREES,
+            SpatialAnchorLogic.clampAnchorPitch(-90f),
+            0.001f
+        )
+        assertEquals(12f, SpatialAnchorLogic.clampAnchorPitch(12f), 0.001f)
+    }
+
+    @Test
+    fun nonFiniteAnchorPitchResetsToNeutral() {
+        assertEquals(0f, SpatialAnchorLogic.clampAnchorPitch(Float.NaN), 0.001f)
+    }
+
+    @Test
     fun yawWrapAroundUsesTheShortestRotation() {
         assertEquals(2f, SpatialAnchorLogic.shortestAngle(-179f, 179f), 0.001f)
         val projection = SpatialAnchorLogic.project(
