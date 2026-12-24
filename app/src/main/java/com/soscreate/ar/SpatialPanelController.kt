@@ -1,55 +1,50 @@
 package com.soscreate.ar
 
 import android.app.Activity
+import android.app.ActivityOptions
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
 import android.media.Image
 import android.media.ImageReader
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import android.os.SystemClock
+import android.content.pm.PackageManager
 import android.view.MotionEvent
 import java.lang.ref.WeakReference
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.Executors
 
-/** Hosts apps on trusted virtual displays and publishes their latest frames to the phone's SBS renderer. */
+/** Hosts apps on app-owned public virtual displays and publishes their frames to the SBS renderer. */
 object SpatialPanelController {
-    const val PANEL_WIDTH = 960
-    const val PANEL_HEIGHT = 540
+    const val PANEL_WIDTH = 1280
+    const val PANEL_HEIGHT = 720
     const val MAX_WINDOWS = 3
 
     private data class PendingOpen(
         val activity: WeakReference<Activity>,
         val packageName: String,
         val title: String,
-        val activityName: String,
-        val headYaw: Float,
-        val headPitch: Float,
-        val cameraPose: WorldCameraPose?,
+        val launchIntent: Intent,
         val onStatus: (String) -> Unit
     )
 
     private data class RuntimePanel(
         val window: VrSpatialWindow,
         val reader: ImageReader,
+        val display: VirtualDisplay,
         @Volatile var lastFrameNs: Long = 0L
     )
 
     private val main = Handler(Looper.getMainLooper())
-    private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "VR-Panel-IPC").apply { isDaemon = true } }
     private val panels = LinkedHashMap<Int, RuntimePanel>()
     private val frameListeners = CopyOnWriteArrayList<(List<VrSpatialWindow>) -> Unit>()
-    private val touchDownTimes = ConcurrentHashMap<Int, Long>()
-    private var context: Context? = null
-    @Volatile private var host: IVrPanelHost? = null
     @Volatile private var focusedDisplayId: Int? = null
-    private var pendingOpen: PendingOpen? = null
-    private var pendingReady: (() -> Unit)? = null
-    private var pendingError: ((String) -> Unit)? = null
     private var imageThread: HandlerThread? = null
     private var imageHandler: Handler? = null
 
@@ -62,39 +57,6 @@ object SpatialPanelController {
         frameListeners -= listener
     }
 
-    fun connect(activity: Activity, onReady: () -> Unit, onError: (String) -> Unit) {
-        context = activity.applicationContext
-        if (host?.asBinder()?.isBinderAlive == true) {
-            onReady()
-            return
-        }
-        pendingReady = onReady
-        pendingError = onError
-        VrBridgeManager.ensureStarted(activity) { error ->
-            if (error != null) {
-                failPending(error)
-                return@ensureStarted
-            }
-            val binder = VrBridgeProvider.currentBinder()
-            if (binder == null || !binder.isBinderAlive) {
-                failPending("Встроенный системный мост не передал Binder службы окон.")
-                return@ensureStarted
-            }
-            host = IVrPanelHost.Stub.asInterface(binder)
-            val ready = pendingReady
-            pendingReady = null
-            pendingError = null
-            ready?.invoke()
-        }
-    }
-
-    private fun failPending(message: String) {
-        val callback = pendingError
-        pendingReady = null
-        pendingError = null
-        main.post { callback?.invoke(message) }
-    }
-
     fun openApp(
         activity: Activity,
         packageName: String,
@@ -104,6 +66,24 @@ object SpatialPanelController {
         cameraPose: WorldCameraPose? = null,
         onStatus: (String) -> Unit
     ) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            onStatus("Окна без ADB поддерживаются начиная с Android 11")
+            return
+        }
+        if (!activity.packageManager.hasSystemFeature(PackageManager.FEATURE_ACTIVITIES_ON_SECONDARY_DISPLAYS)) {
+            onStatus(
+                "Прошивка телефона не поддерживает запуск Activity на дополнительных дисплеях. " +
+                    "На этом устройстве произвольные приложения нельзя поместить в VR-окно без системных прав."
+            )
+            return
+        }
+        if (ARAccessibilityService.connectedService() == null) {
+            onStatus(
+                "Сначала один раз включи встроенную службу AR Headset Control в Настройки → " +
+                    "Специальные возможности. Скачивать или подключать ADB-мост не нужно."
+            )
+            return
+        }
         if (synchronized(panels) { panels.values.any { it.window.packageName == packageName } }) {
             onStatus("Это приложение уже открыто в VR-пространстве")
             return
@@ -112,30 +92,28 @@ object SpatialPanelController {
             onStatus("Лимит одновременно открытых окон — $MAX_WINDOWS. Закрой одно окно крестиком.")
             return
         }
-        val component = activity.packageManager.getLaunchIntentForPackage(packageName)?.component
-        if (component == null) {
+
+        val launchIntent = activity.packageManager.getLaunchIntentForPackage(packageName)
+        if (launchIntent == null) {
             onStatus("Не удалось найти стартовый экран приложения")
             return
         }
-        val pending = PendingOpen(
-            WeakReference(activity), packageName, title, component.className,
-            headYaw, headPitch, cameraPose, onStatus
+        launchIntent.addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_MULTIPLE_TASK or
+                Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
         )
-        pendingOpen = pending
-        connect(activity, { pendingOpen?.let { openPending(it) } }, { message ->
-            pendingOpen = null
-            onStatus(message)
-        })
+        openPending(
+            PendingOpen(WeakReference(activity), packageName, title, launchIntent, onStatus)
+        )
     }
 
     private fun openPending(pending: PendingOpen) {
         val activity = pending.activity.get()
-        val remote = host
-        if (activity == null || remote?.asBinder()?.isBinderAlive != true) {
-            pending.onStatus("Служба виртуальных экранов недоступна")
+        if (activity == null || activity.isFinishing || activity.isDestroyed) {
+            pending.onStatus("Экран AR уже закрыт")
             return
         }
-        pendingOpen = null
         val currentCount = synchronized(panels) { panels.size }
         if (currentCount >= MAX_WINDOWS) {
             pending.onStatus("Лимит одновременно открытых окон — $MAX_WINDOWS")
@@ -150,6 +128,43 @@ object SpatialPanelController {
             return
         }
 
+        val displayManager = activity.getSystemService(DisplayManager::class.java)
+        if (displayManager == null) {
+            reader.close()
+            pending.onStatus("Android не предоставляет службу виртуальных дисплеев")
+            return
+        }
+
+        // PUBLIC + OWN_CONTENT_ONLY is intentionally untrusted and app-owned:
+        // it does not mirror the phone screen and does not request privileged display flags.
+        val flags = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC or
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION or
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY or
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH or
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_DESTROY_CONTENT_ON_REMOVAL
+
+        val display = try {
+            displayManager.createVirtualDisplay(
+                "AR-${pending.packageName.takeLast(24)}",
+                PANEL_WIDTH,
+                PANEL_HEIGHT,
+                220,
+                reader.surface,
+                flags
+            )
+        } catch (e: Throwable) {
+            reader.close()
+            pending.onStatus("Android отказал в создании виртуального экрана: ${e.message}")
+            return
+        }
+
+        if (display == null) {
+            reader.close()
+            pending.onStatus("Android не создал виртуальный экран")
+            return
+        }
+
+        val displayId = display.display.displayId
         val prefs = activity.getSharedPreferences("spatial_window_poses", Context.MODE_PRIVATE)
         val pose = prefs.getString("pose_${pending.packageName}", null)?.split(',')
         val savedScale = pose?.getOrNull(2)?.toFloatOrNull()
@@ -159,12 +174,10 @@ object SpatialPanelController {
             else -> -18f
         }
         val window = VrSpatialWindow(
-            displayId = -1,
+            displayId = displayId,
             packageName = pending.packageName,
             title = pending.title,
             bitmap = null,
-            // App windows follow the viewer by default. The stored angles are offsets
-            // from the gaze, not room-fixed ARCore anchors.
             anchorYaw = spread,
             anchorPitch = 0f,
             scale = (savedScale ?: 1f).coerceIn(0.55f, 1.6f),
@@ -172,67 +185,49 @@ object SpatialPanelController {
             headLocked = true,
             worldAnchored = false
         )
+        val runtime = RuntimePanel(window, reader, display)
+        synchronized(panels) { panels[displayId] = runtime }
 
-        io.execute {
-            val displayId = runCatching {
-                remote.createDisplay("AR-${pending.packageName.takeLast(24)}", PANEL_WIDTH, PANEL_HEIGHT, 220, reader.surface)
-            }.getOrDefault(-1)
-
-            if (displayId < 0) {
-                val message = runCatching { remote.lastError() }.getOrDefault("Android отказал в создании дисплея")
-                main.post {
-                    reader.close()
-                    pending.onStatus("Виртуальный экран не создан: $message")
+        reader.setOnImageAvailableListener({ source ->
+            val now = SystemClock.elapsedRealtimeNanos()
+            val image = runCatching { source.acquireLatestImage() }.getOrNull()
+                ?: return@setOnImageAvailableListener
+            try {
+                if (now - runtime.lastFrameNs < 50_000_000L) {
+                    return@setOnImageAvailableListener
                 }
-                return@execute
-            }
-
-            window.displayId = displayId
-            val runtime = RuntimePanel(window, reader)
-            synchronized(panels) { panels[displayId] = runtime }
-            reader.setOnImageAvailableListener({ source ->
-                val now = SystemClock.elapsedRealtimeNanos()
-                val image = runCatching { source.acquireLatestImage() }.getOrNull() ?: return@setOnImageAvailableListener
-                try {
-                    if (now - runtime.lastFrameNs < 50_000_000L) return@setOnImageAvailableListener
-                    runtime.lastFrameNs = now
-                    val bitmap = imageToBitmap(image) ?: return@setOnImageAvailableListener
-                    main.post {
-                        val stillOpen = synchronized(panels) { panels[displayId] === runtime }
-                        if (stillOpen) {
-                            val old = runtime.window.bitmap
-                            runtime.window.bitmap = bitmap
-                            old?.takeIf { it !== bitmap && !it.isRecycled }?.recycle()
-                            publish()
-                        } else {
-                            bitmap.recycle()
-                        }
+                runtime.lastFrameNs = now
+                val bitmap = imageToBitmap(image) ?: return@setOnImageAvailableListener
+                main.post {
+                    val stillOpen = synchronized(panels) { panels[displayId] === runtime }
+                    if (stillOpen) {
+                        val old = runtime.window.bitmap
+                        runtime.window.bitmap = bitmap
+                        old?.takeIf { it !== bitmap && !it.isRecycled }?.recycle()
+                        publish()
+                    } else {
+                        bitmap.recycle()
                     }
-                } finally {
-                    image.close()
                 }
-            }, imageHandler)
-
-            val launchError = runCatching { remote.launch(displayId, pending.packageName, pending.activityName) }
-                .getOrElse { "${it.javaClass.simpleName}: ${it.message}" }
-
-            if (launchError.isNotBlank()) {
-                main.post {
-                    closeWindow(displayId)
-                    pending.onStatus("Не удалось открыть приложение в VR: $launchError")
-                }
-            } else {
-                val focusError = runCatching { remote.focusDisplay(displayId) }
-                    .getOrElse { "${it.javaClass.simpleName}: ${it.message}" }
-                focusedDisplayId = displayId
-                main.post {
-                    publish()
-                    pending.onStatus(
-                        if (focusError.isBlank()) "Окно «${pending.title}» открыто в VR-пространстве"
-                        else "Окно открыто, но Android не подтвердил фокус виртуального экрана: $focusError"
-                    )
-                }
+            } finally {
+                image.close()
             }
+        }, imageHandler)
+
+        try {
+            val options = ActivityOptions.makeBasic().apply {
+                setLaunchDisplayId(displayId)
+            }
+            activity.startActivity(pending.launchIntent, options.toBundle())
+            focusedDisplayId = displayId
+            publish()
+            pending.onStatus("Окно «${pending.title}» запущено без ADB-моста")
+        } catch (error: Throwable) {
+            closeWindow(displayId)
+            pending.onStatus(
+                "Android не разрешил открыть это приложение на дополнительном экране: " +
+                    (error.message ?: error.javaClass.simpleName)
+            )
         }
     }
 
@@ -283,105 +278,47 @@ object SpatialPanelController {
         publish()
     }
 
+    private var context: Context? = null
+
     fun focusDisplay(displayId: Int, onResult: ((String?) -> Unit)? = null) {
-        val remote = host
-        if (remote == null) {
-            onResult?.invoke("Служба виртуальных экранов недоступна")
-            return
-        }
-        io.execute {
-            val result = runCatching { remote.focusDisplay(displayId) }
-                .getOrElse { "${it.javaClass.simpleName}: ${it.message}" }
-            if (result.isBlank()) focusedDisplayId = displayId
-            main.post { onResult?.invoke(result.takeIf { it.isNotBlank() }) }
-        }
+        focusedDisplayId = displayId
+        onResult?.invoke(null)
     }
 
     fun focusedDisplay(): Int? = focusedDisplayId
 
     fun injectTouch(displayId: Int, action: Int, normalizedX: Float, normalizedY: Float) {
-        val remote = host ?: return
-        io.execute {
-            if (action == MotionEvent.ACTION_DOWN && focusedDisplayId != displayId) {
-                val focusError = runCatching { remote.focusDisplay(displayId) }.getOrNull()
-                if (focusError.isNullOrBlank()) focusedDisplayId = displayId
-            }
-            val now = SystemClock.uptimeMillis()
-            val downTime = if (action == MotionEvent.ACTION_DOWN) now.also { touchDownTimes[displayId] = it }
-                else touchDownTimes[displayId] ?: now
-            runCatching {
-                remote.injectTouch(
-                    displayId, action,
-                    normalizedX.coerceIn(0f, 1f) * (PANEL_WIDTH - 1),
-                    normalizedY.coerceIn(0f, 1f) * (PANEL_HEIGHT - 1),
-                    downTime
-                )
-            }
-            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) touchDownTimes.remove(displayId)
-        }
+        val x = normalizedX.coerceIn(0f, 1f) * (PANEL_WIDTH - 1)
+        val y = normalizedY.coerceIn(0f, 1f) * (PANEL_HEIGHT - 1)
+        ARAccessibilityService.injectTouch(displayId, action, x, y)
     }
 
     fun tap(displayId: Int, normalizedX: Float, normalizedY: Float) {
-        val remote = host ?: return
-        io.execute {
-            val focusError = if (focusedDisplayId != displayId) {
-                runCatching { remote.focusDisplay(displayId) }.getOrNull()
-            } else null
-            if (focusError.isNullOrBlank()) focusedDisplayId = displayId
-            val downTime = SystemClock.uptimeMillis()
-            val x = normalizedX.coerceIn(0f, 1f) * (PANEL_WIDTH - 1)
-            val y = normalizedY.coerceIn(0f, 1f) * (PANEL_HEIGHT - 1)
-            runCatching {
-                remote.injectTouch(displayId, MotionEvent.ACTION_DOWN, x, y, downTime)
-                remote.injectTouch(displayId, MotionEvent.ACTION_UP, x, y, downTime)
-            }
-        }
+        focusedDisplayId = displayId
+        val x = normalizedX.coerceIn(0f, 1f) * (PANEL_WIDTH - 1)
+        val y = normalizedY.coerceIn(0f, 1f) * (PANEL_HEIGHT - 1)
+        ARAccessibilityService.dispatchTap(displayId, x, y)
     }
 
     fun sendText(displayId: Int, text: String) {
         if (text.isEmpty()) return
-        val remote = host ?: return
-        io.execute {
-            if (focusedDisplayId != displayId) {
-                val error = runCatching { remote.focusDisplay(displayId) }.getOrNull()
-                if (!error.isNullOrBlank()) return@execute
-                focusedDisplayId = displayId
-            }
-            runCatching { remote.injectText(displayId, text) }
-        }
+        ARAccessibilityService.sendText(displayId, text)
     }
 
     fun sendKey(displayId: Int, keyCode: Int, metaState: Int = 0) {
-        val remote = host ?: return
-        io.execute {
-            if (focusedDisplayId != displayId) {
-                val error = runCatching { remote.focusDisplay(displayId) }.getOrNull()
-                if (!error.isNullOrBlank()) return@execute
-                focusedDisplayId = displayId
-            }
-            val downTime = SystemClock.uptimeMillis()
-            runCatching {
-                remote.injectKey(displayId, MotionEvent.ACTION_DOWN, keyCode, metaState, 0, downTime)
-                remote.injectKey(displayId, MotionEvent.ACTION_UP, keyCode, metaState, 0, downTime)
-            }
-        }
+        ARAccessibilityService.sendKey(displayId, keyCode)
     }
 
     fun closeWindow(displayId: Int) {
         val runtime = synchronized(panels) { panels.remove(displayId) } ?: return
-        touchDownTimes.remove(displayId)
         runtime.reader.setOnImageAvailableListener(null, null)
-        io.execute {
-            runCatching { host?.releaseDisplay(displayId) }
-            if (focusedDisplayId == displayId) {
-                val next = synchronized(panels) { panels.keys.lastOrNull() }
-                focusedDisplayId = next
-                if (next != null) runCatching { host?.focusDisplay(next) }
-            }
-        }
+        runCatching { runtime.display.release() }
         runCatching { runtime.reader.close() }
         runtime.window.bitmap?.let { if (!it.isRecycled) it.recycle() }
         runtime.window.bitmap = null
+        if (focusedDisplayId == displayId) {
+            focusedDisplayId = synchronized(panels) { panels.keys.lastOrNull() }
+        }
         publish()
     }
 
@@ -393,7 +330,9 @@ object SpatialPanelController {
         imageHandler = null
     }
 
-    private fun snapshot(): List<VrSpatialWindow> = synchronized(panels) { panels.values.map { it.window } }
+    private fun snapshot(): List<VrSpatialWindow> = synchronized(panels) {
+        panels.values.map { it.window }
+    }
 
     private fun publish() {
         val current = snapshot()
