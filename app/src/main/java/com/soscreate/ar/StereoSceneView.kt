@@ -280,7 +280,7 @@ class StereoSceneView(
                 } else {
                     if (!keyboard.independentlyPositioned) {
                         keyboard.anchorYaw = parent.anchorYaw
-                        keyboard.anchorPitch = parent.anchorPitch - KEYBOARD_PITCH_OFFSET
+                        keyboard.anchorPitch = SpatialAnchorLogic.clampAnchorPitch(parent.anchorPitch - KEYBOARD_PITCH_OFFSET)
                         keyboard.distance = (parent.distance * 0.90f).coerceIn(0.75f, 6f)
                     }
                 }
@@ -383,7 +383,7 @@ class StereoSceneView(
         val currentPitch = pitch
         if (!ARSettings.isPanelHeadLocked(context)) {
             panelAnchorYaw = SpatialAnchorLogic.shortestAngle(panelAnchorYaw - currentYaw, 0f)
-            panelAnchorPitch = (panelAnchorPitch - currentPitch).coerceIn(-82f, 82f)
+            panelAnchorPitch = (panelAnchorPitch - currentPitch).coerceIn(-38f, 38f)
         }
 
         // Rebase every world-locked Android window before the sensor origin is zeroed.
@@ -391,7 +391,7 @@ class StereoSceneView(
         // head yaw/pitch even though the windows themselves have not moved.
         spatialWindows.filterNot { it.headLocked }.forEach { window ->
             val rebasedYaw = SpatialWindowGeometry.shortestAngle(window.anchorYaw - currentYaw)
-            val rebasedPitch = (window.anchorPitch - currentPitch).coerceIn(-78f, 78f)
+            val rebasedPitch = (window.anchorPitch - currentPitch).coerceIn(-38f, 38f)
             onSpatialWindowPoseChanged?.invoke(
                 window.displayId,
                 rebasedYaw,
@@ -417,7 +417,7 @@ class StereoSceneView(
                 browserWorldAnchored = true
             }
             panelAnchorYaw = yaw
-            panelAnchorPitch = pitch
+            panelAnchorPitch = SpatialAnchorLogic.clampAnchorPitch(pitch)
         }
         panelScale = 1.12f
         panelOffsetX = 0f
@@ -430,7 +430,7 @@ class StereoSceneView(
         val wasHeadLocked = ARSettings.isPanelHeadLocked(context)
         if (wasHeadLocked) {
             panelAnchorYaw = SpatialWindowGeometry.shortestAngle(yaw + panelAnchorYaw)
-            panelAnchorPitch = (pitch + panelAnchorPitch).coerceIn(-82f, 82f)
+            panelAnchorPitch = (pitch + panelAnchorPitch).coerceIn(-38f, 38f)
             worldAnchorPoint(panelAnchorYaw, panelAnchorPitch, 2.35f)?.let { position ->
                 browserAnchorX = position[0]
                 browserAnchorY = position[1]
@@ -439,7 +439,7 @@ class StereoSceneView(
             }
         } else {
             panelAnchorYaw = SpatialWindowGeometry.shortestAngle(panelAnchorYaw - yaw)
-            panelAnchorPitch = (panelAnchorPitch - pitch).coerceIn(-82f, 82f)
+            panelAnchorPitch = (panelAnchorPitch - pitch).coerceIn(-38f, 38f)
             browserWorldAnchored = false
         }
         ARSettings.setPanelHeadLocked(context, !wasHeadLocked)
@@ -611,7 +611,7 @@ class StereoSceneView(
             headYaw = yaw,
             headPitch = pitch,
             anchorYaw = window.anchorYaw,
-            anchorPitch = window.anchorPitch,
+            anchorPitch = SpatialAnchorLogic.clampAnchorPitch(window.anchorPitch),
             distance = window.distance,
             scale = window.scale,
             headLocked = window.headLocked,
@@ -656,7 +656,7 @@ class StereoSceneView(
                 title = "Клавиатура браузера",
                 bitmap = null,
                 anchorYaw = state.anchorYaw,
-                anchorPitch = state.anchorPitch,
+                anchorPitch = SpatialAnchorLogic.clampAnchorPitch(state.anchorPitch),
                 scale = state.scale.coerceIn(0.65f, 1.80f),
                 distance = state.distance,
                 curvature = 0.04f,
@@ -670,7 +670,7 @@ class StereoSceneView(
             title = "Клавиатура",
             bitmap = null,
             anchorYaw = state.anchorYaw,
-            anchorPitch = state.anchorPitch,
+            anchorPitch = SpatialAnchorLogic.clampAnchorPitch(state.anchorPitch),
             scale = state.scale.coerceIn(0.65f, 1.80f),
             distance = state.distance,
             curvature = 0.10f,
@@ -708,7 +708,7 @@ class StereoSceneView(
     private fun createSpatialKeyboardState(window: VrSpatialWindow) = VrSpatialKeyboardState(
         displayId = window.displayId,
         anchorYaw = window.anchorYaw,
-        anchorPitch = window.anchorPitch - KEYBOARD_PITCH_OFFSET,
+        anchorPitch = SpatialAnchorLogic.clampAnchorPitch(window.anchorPitch - KEYBOARD_PITCH_OFFSET),
         distance = (window.distance * 0.90f).coerceIn(0.75f, 6f),
         scale = KEYBOARD_DEFAULT_SCALE,
         // The keybed counter-moves against pitch so it remains at the same room angle
@@ -720,7 +720,7 @@ class StereoSceneView(
     private fun createBrowserKeyboardState() = VrSpatialKeyboardState(
         displayId = BROWSER_KEYBOARD_DISPLAY_ID,
         anchorYaw = panelAnchorYaw,
-        anchorPitch = (panelAnchorPitch - KEYBOARD_PITCH_OFFSET).coerceIn(-78f, 78f),
+        anchorPitch = (panelAnchorPitch - KEYBOARD_PITCH_OFFSET).coerceIn(-38f, 38f),
         distance = 2.35f,
         scale = KEYBOARD_DEFAULT_SCALE,
         headLocked = false
@@ -730,7 +730,7 @@ class StereoSceneView(
         val keyboard = spatialKeyboard?.takeIf { it.displayId == BROWSER_KEYBOARD_DISPLAY_ID } ?: return
         if (keyboard.independentlyPositioned) return
         keyboard.anchorYaw = panelAnchorYaw
-        keyboard.anchorPitch = (panelAnchorPitch - KEYBOARD_PITCH_OFFSET).coerceIn(-78f, 78f)
+        keyboard.anchorPitch = (panelAnchorPitch - KEYBOARD_PITCH_OFFSET).coerceIn(-38f, 38f)
         keyboard.headLocked = false
     }
 
@@ -943,7 +943,7 @@ class StereoSceneView(
                         state.anchorYaw + (x - panelGrabLastX) * 105f
                     )
                     state.anchorPitch = (state.anchorPitch - (y - panelGrabLastY) * 82f)
-                        .coerceIn(-78f, 78f)
+                        .coerceIn(-38f, 38f)
                     state.independentlyPositioned = true
                 }
                 KeyboardGrabMode.RESIZE -> {
@@ -986,7 +986,7 @@ class StereoSceneView(
                         currentAim.pitch - previousAim.pitch
                     } else -(y - panelGrabLastY) * 82f
                     val nextYaw = SpatialWindowGeometry.shortestAngle(window.anchorYaw + yawDelta)
-                    val nextPitch = (window.anchorPitch + pitchDelta).coerceIn(-78f, 78f)
+                    val nextPitch = (window.anchorPitch + pitchDelta).coerceIn(-38f, 38f)
                     val position = if (window.headLocked) null
                         else worldAnchorPoint(nextYaw, nextPitch, window.distance)
                     onSpatialWindowPoseChanged?.invoke(
@@ -1033,7 +1033,7 @@ class StereoSceneView(
                 panelAnchorYaw = SpatialAnchorLogic.shortestAngle(
                     panelAnchorYaw + (x - panelGrabLastX) * 105f, 0f
                 )
-                panelAnchorPitch = (panelAnchorPitch - (y - panelGrabLastY) * 82f).coerceIn(-82f, 82f)
+                panelAnchorPitch = (panelAnchorPitch - (y - panelGrabLastY) * 82f).coerceIn(-38f, 38f)
                 syncBrowserKeyboardAnchor()
                 if (ARSettings.isPanelHeadLocked(context)) {
                     browserWorldAnchored = false
@@ -2206,9 +2206,9 @@ class StereoSceneView(
                             SpatialWindowGeometry.shortestAngle(yaw + hit.window.anchorYaw)
                         }
                         val nextPitch = if (lock) {
-                            (hit.window.anchorPitch - pitch).coerceIn(-78f, 78f)
+                            (hit.window.anchorPitch - pitch).coerceIn(-38f, 38f)
                         } else {
-                            (pitch + hit.window.anchorPitch).coerceIn(-78f, 78f)
+                            (pitch + hit.window.anchorPitch).coerceIn(-38f, 38f)
                         }
                         val position = if (lock) null else worldAnchorPoint(nextYaw, nextPitch, hit.window.distance)
                         onSpatialWindowPoseChanged?.invoke(
@@ -2488,7 +2488,7 @@ class StereoSceneView(
                 } else if (sceneKind == SceneKind.SPACE) {
                     if (ARSettings.isPanelHeadLocked(context)) {
                         panelAnchorYaw = yaw
-                        panelAnchorPitch = pitch
+                        panelAnchorPitch = SpatialAnchorLogic.clampAnchorPitch(pitch)
                         ARSettings.setPanelHeadLocked(context, false)
                     }
                     panelAnchorYaw = SpatialAnchorLogic.shortestAngle(
@@ -2496,7 +2496,7 @@ class StereoSceneView(
                         0f
                     )
                     panelAnchorPitch = (panelAnchorPitch - (event.y - lastTouchY) / height.coerceAtLeast(1) * 82f)
-                        .coerceIn(-82f, 82f)
+                        .coerceIn(-38f, 38f)
                 } else {
                     panelOffsetX += event.x - lastTouchX
                     panelOffsetY += event.y - lastTouchY
