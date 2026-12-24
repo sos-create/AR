@@ -149,9 +149,11 @@ class HandPoseClassifierTest {
     }
 
     private fun setThumbExtended(points: MutableList<HandPoint>) {
+        // Extend the thumb diagonally/forward, not horizontally along the palm-width axis
+        // used by the quick-menu pose.
         points[2] = HandPoint(0.39f, 0.70f)
-        points[3] = HandPoint(0.29f, 0.70f)
-        points[4] = HandPoint(0.20f, 0.70f)
+        points[3] = HandPoint(0.385f, 0.59f)
+        points[4] = HandPoint(0.38f, 0.48f)
     }
 
     private fun setFinger(
