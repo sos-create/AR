@@ -585,7 +585,7 @@ class StereoSceneView(
                         onRecenter?.invoke()
                     }
                 }
-                // Quick clicks are emitted only by the one-shot Pointing_Click signal.
+                // Quick clicks are emitted only by the middle/ring fingertip contact gesture.
                 "Victory" -> onExit?.invoke()
             }
             lastGesture = input.gesture
