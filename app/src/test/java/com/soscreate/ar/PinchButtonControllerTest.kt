@@ -18,40 +18,81 @@ class PinchButtonControllerTest {
     }
 
     @Test
-    fun oneSustainedContactStartsDragAndReleaseEndsIt() {
+    fun repeatedDoubleTapsCanClickMoreThanOnce() {
+        val c = PinchButtonController()
+        var now = 0L
+        repeat(5) {
+            assertEquals(PinchButtonController.Signal.NONE, c.update(true, true, now))
+            now += 80L
+            assertEquals(PinchButtonController.Signal.NONE, c.update(false, true, now))
+            now += 100L
+            assertEquals(PinchButtonController.Signal.NONE, c.update(true, true, now))
+            now += 80L
+            assertEquals(PinchButtonController.Signal.CLICK, c.update(false, true, now))
+            now += 120L
+            assertEquals(PinchButtonController.Signal.NONE, c.update(false, true, now))
+            now += 10L
+        }
+    }
+
+    @Test
+    fun touchingDoesNotImmediatelyStartAHold() {
         val c = PinchButtonController()
         assertEquals(PinchButtonController.Signal.NONE, c.update(true, true, 100L))
-        assertEquals(PinchButtonController.Signal.NONE, c.update(true, true, 400L))
-        assertEquals(PinchButtonController.Signal.DOWN, c.update(true, true, 520L))
-        assertTrue(c.isHeld)
-        assertEquals(PinchButtonController.Signal.NONE, c.update(true, true, 600L))
-        assertEquals(PinchButtonController.Signal.UP, c.update(false, true, 640L))
+        assertEquals(PinchButtonController.Signal.NONE, c.update(true, true, 350L))
+        assertEquals(PinchButtonController.Signal.NONE, c.update(true, true, 700L))
         assertFalse(c.isHeld)
     }
 
     @Test
-    fun firstShortContactAloneDoesNotClick() {
+    fun oneUninterruptedLongContactStartsDragOnlyAfter700Ms() {
         val c = PinchButtonController()
         assertEquals(PinchButtonController.Signal.NONE, c.update(true, true, 100L))
-        assertEquals(PinchButtonController.Signal.NONE, c.update(false, true, 180L))
-        assertEquals(PinchButtonController.Signal.NONE, c.update(false, true, 300L))
+        assertEquals(PinchButtonController.Signal.NONE, c.update(true, true, 799L))
+        assertEquals(PinchButtonController.Signal.DOWN, c.update(true, true, 800L))
+        assertTrue(c.isHeld)
+        assertEquals(PinchButtonController.Signal.NONE, c.update(true, true, 900L))
+        assertEquals(PinchButtonController.Signal.UP, c.update(false, true, 920L))
+        assertFalse(c.isHeld)
     }
 
     @Test
-    fun secondContactAfterWindowStartsANewFirstTap() {
+    fun aSingleShortContactNeverClicksOrStartsDrag() {
+        val c = PinchButtonController()
+        assertEquals(PinchButtonController.Signal.NONE, c.update(true, true, 100L))
+        assertEquals(PinchButtonController.Signal.NONE, c.update(false, true, 170L))
+        assertEquals(PinchButtonController.Signal.NONE, c.update(false, true, 800L))
+        assertFalse(c.isHeld)
+    }
+
+    @Test
+    fun quickSecondContactAfterWindowStartsANewFirstTap() {
         val c = PinchButtonController()
         c.update(true, true, 100L)
         c.update(false, true, 180L)
-        assertEquals(PinchButtonController.Signal.NONE, c.update(true, true, 1_500L))
-        assertEquals(PinchButtonController.Signal.NONE, c.update(false, true, 1_560L))
+        assertEquals(PinchButtonController.Signal.NONE, c.update(true, true, 800L))
+        assertEquals(PinchButtonController.Signal.NONE, c.update(false, true, 900L))
+    }
+
+    @Test
+    fun contactFlickerAfterClickCannotStartAnAccidentalHold() {
+        val c = PinchButtonController()
+        c.update(true, true, 0L)
+        c.update(false, true, 80L)
+        c.update(true, true, 160L)
+        assertEquals(PinchButtonController.Signal.CLICK, c.update(false, true, 240L))
+        assertEquals(PinchButtonController.Signal.NONE, c.update(true, true, 260L))
+        assertEquals(PinchButtonController.Signal.NONE, c.update(false, true, 300L))
+        assertEquals(PinchButtonController.Signal.NONE, c.update(false, true, 370L))
+        assertEquals(PinchButtonController.Signal.NONE, c.update(true, true, 400L))
     }
 
     @Test
     fun losingHandDuringDragReleasesIt() {
         val c = PinchButtonController()
         c.update(true, true, 100L)
-        assertEquals(PinchButtonController.Signal.DOWN, c.update(true, true, 520L))
-        assertEquals(PinchButtonController.Signal.UP, c.update(false, false, 540L))
+        assertEquals(PinchButtonController.Signal.DOWN, c.update(true, true, 800L))
+        assertEquals(PinchButtonController.Signal.UP, c.update(false, false, 820L))
         assertFalse(c.isHeld)
     }
 
@@ -59,7 +100,7 @@ class PinchButtonControllerTest {
     fun resetReleasesAnActiveDrag() {
         val c = PinchButtonController()
         c.update(true, true, 100L)
-        c.update(true, true, 520L)
+        c.update(true, true, 800L)
         assertEquals(PinchButtonController.Signal.UP, c.reset())
         assertEquals(PinchButtonController.Signal.NONE, c.reset())
     }
