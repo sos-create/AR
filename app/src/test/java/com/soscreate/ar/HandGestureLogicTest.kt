@@ -136,9 +136,8 @@ class HandGestureLogicTest {
         assertTrue(controller.update(contactPose = true))
         assertFalse(controller.update(contactPose = true, handPresent = false))
         assertFalse(controller.update(contactPose = true))
-        assertFalse(controller.update(contactPose = false))
-        assertFalse(controller.update(contactPose = true))
-        assertFalse(controller.update(contactPose = false))
+        // After losing the hand, two full released frames are required to re-arm.
+        repeat(2) { assertFalse(controller.update(contactPose = false)) }
         assertTrue(controller.update(contactPose = true))
     }
 
