@@ -185,6 +185,7 @@ class HandGestureEngine(
 
             publishHands(
                 bitmap = bitmap,
+                allHands = rawHands,
                 hands = actionIndices.map { rawHands[it] },
                 categories = rawCategories,
                 handedness = handedness,
@@ -258,6 +259,7 @@ class HandGestureEngine(
 
     private fun publishHands(
         bitmap: Bitmap,
+        allHands: List<List<com.google.mediapipe.tasks.components.containers.NormalizedLandmark>>,
         hands: List<List<com.google.mediapipe.tasks.components.containers.NormalizedLandmark>>,
         categories: List<List<com.google.mediapipe.tasks.components.containers.Category>>,
         handedness: List<List<com.google.mediapipe.tasks.components.containers.Category>>,
@@ -400,9 +402,9 @@ class HandGestureEngine(
 
         // Both detected hands participate in two-hand scaling even when the owner profile
         // selects only one hand as the pointer. The profile must not disable the second hand.
-        val twoHandSpread = if (rawHands.size >= 2 && allowActions) {
-            val wristA = rawHands[0].firstOrNull()
-            val wristB = rawHands[1].firstOrNull()
+        val twoHandSpread = if (allHands.size >= 2 && allowActions) {
+            val wristA = allHands[0].firstOrNull()
+            val wristB = allHands[1].firstOrNull()
             if (wristA != null && wristB != null) {
                 val dx = (wristA.x() - wristB.x()) * bitmap.width
                 val dy = (wristA.y() - wristB.y()) * bitmap.height
@@ -461,7 +463,7 @@ class HandGestureEngine(
                 gesture = gesture,
                 pinch = pinchActive,
                 twoHandSpread = twoHandSpread,
-                handCount = rawHands.size.coerceAtMost(2),
+                handCount = allHands.size.coerceAtMost(2),
                 confidence = gestureConfidence,
                 landmarks = debugLandmarks,
                 buttonSignal = buttonSignal.name,
