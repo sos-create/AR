@@ -51,35 +51,36 @@ class PinchButtonControllerTest {
     }
 
     @Test
-    fun extendedThumbEmitsOneClickAfterTwoStableFramesAndRequiresFoldingBeforeNext() {
+    fun extendedThumbEmitsClickOnlyAfterFoldThenExtensionAndRequiresFoldingBeforeNext() {
         val controller = ThumbExtensionClickController(enterFramesRequired = 2, releaseFramesRequired = 3)
+
+        // The hand must establish the folded-thumb pointing pose before a tap can be made.
+        repeat(3) { assertFalse(controller.update(clickPose = false, foldedPose = true)) }
         assertFalse(controller.update(clickPose = true))
         assertTrue(controller.update(clickPose = true))
         assertFalse(controller.update(clickPose = true))
         assertFalse(controller.update(clickPose = true))
 
-        // One or two noisy folded frames do not re-arm the click controller.
-        assertFalse(controller.update(clickPose = false))
+        // Bending after a click only re-arms; it never creates another click.
+        repeat(2) { assertFalse(controller.update(clickPose = false, foldedPose = true)) }
         assertFalse(controller.update(clickPose = true))
-        assertFalse(controller.update(clickPose = false))
-        assertFalse(controller.update(clickPose = true))
-
-        // Three consecutive folded-thumb frames arm exactly one new click.
-        assertFalse(controller.update(clickPose = false))
-        assertFalse(controller.update(clickPose = false))
-        assertFalse(controller.update(clickPose = false))
+        repeat(3) { assertFalse(controller.update(clickPose = false, foldedPose = true)) }
         assertFalse(controller.update(clickPose = true))
         assertTrue(controller.update(clickPose = true))
         assertFalse(controller.update(clickPose = true))
     }
 
     @Test
-    fun losingHandResetsThumbClickController() {
+    fun losingHandResetsThumbClickControllerUntilFoldedPoseIsSeenAgain() {
         val controller = ThumbExtensionClickController()
+        repeat(3) { assertFalse(controller.update(clickPose = false, foldedPose = true)) }
         assertFalse(controller.update(clickPose = true))
         assertTrue(controller.update(clickPose = true))
         assertFalse(controller.update(clickPose = true, handPresent = false))
         assertFalse(controller.update(clickPose = true))
+        repeat(3) { assertFalse(controller.update(clickPose = false, foldedPose = true)) }
+        assertFalse(controller.update(clickPose = true))
         assertTrue(controller.update(clickPose = true))
     }
+
 }
