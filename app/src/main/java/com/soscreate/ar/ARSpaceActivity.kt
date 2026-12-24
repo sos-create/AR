@@ -32,8 +32,8 @@ class ARSpaceActivity : ComponentActivity(), ARTrackingRuntime.Listener {
         const val EXTRA_URL = "ar_space_url"
         const val EXTRA_APP_PACKAGE = "ar_space_app_package"
         private const val CAMERA_PERMISSION_REQUEST = 702
-        private const val PANEL_WIDTH = 960
-        private const val PANEL_HEIGHT = 540
+        private const val PANEL_WIDTH = 1440
+        private const val PANEL_HEIGHT = 810
     }
 
     private lateinit var root: FrameLayout
@@ -73,6 +73,7 @@ class ARSpaceActivity : ComponentActivity(), ARTrackingRuntime.Listener {
             settings.domStorageEnabled = true
             settings.useWideViewPort = true
             settings.loadWithOverviewMode = true
+            settings.textZoom = 110
             settings.builtInZoomControls = true
             settings.displayZoomControls = false
             settings.mediaPlaybackRequiresUserGesture = true
