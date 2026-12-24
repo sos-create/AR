@@ -13,5 +13,6 @@ data class VrSpatialKeyboardState(
     var worldAnchored: Boolean = false,
     var anchorX: Float = Float.NaN,
     var anchorY: Float = Float.NaN,
-    var anchorZ: Float = Float.NaN
+    var anchorZ: Float = Float.NaN,
+    var independentlyPositioned: Boolean = false
 )
