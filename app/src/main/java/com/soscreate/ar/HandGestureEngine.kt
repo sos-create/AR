@@ -32,7 +32,9 @@ data class HandInput(
     val worldPitch: Float? = null,
     val capturedAtMs: Long = 0L,
     val handSide: String = "",
-    val worldRay: WorldRay? = null
+    val worldRay: WorldRay? = null,
+    /** Negative drives page-down; zero means no left-fist scrolling. */
+    val leftFistScrollDelta: Float = 0f
 )
 
 class HandGestureEngine(
@@ -68,6 +70,7 @@ class HandGestureEngine(
     private val pinchRatioFilter = PinchRatioFilter()
     private val pinchButtonController = PinchButtonController()
     private val contactClickController = ContactClickController()
+    private val leftFistScrollController = LeftFistScrollController()
     private val quickMenuHoldDetector = QuickMenuHoldDetector(3_000L, 180L)
 
     private var calibrationActive = ARSettings.isOwnerHandCalibrationRequested(appContext)
@@ -272,6 +275,42 @@ class HandGestureEngine(
         if (hands.isEmpty()) {
             publishNoHands()
             return
+        }
+
+        // Detect the anatomical left hand independently from the pointer-hand selection.
+        // This lets the right hand keep steering the cursor while the left fist scrolls.
+        val leftFistScrollDelta = if (allowActions) {
+            val leftHandIndex = allHands.indices.firstOrNull { index ->
+                val label = handedness.getOrNull(index)?.firstOrNull()?.categoryName().orEmpty()
+                QuickMenuGesture.isAnatomicalLeftHand(label, unmirroredBackCamera = true)
+            }
+            if (leftHandIndex == null) {
+                leftFistScrollController.update(fistClosed = false, palmY = Float.NaN)
+            } else {
+                val leftImagePoints = allHands[leftHandIndex].map { point ->
+                    HandPoint(point.x(), point.y(), point.z())
+                }
+                val leftWorldPoints = worldHands.getOrNull(leftHandIndex)?.map { point ->
+                    HandPoint(point.x(), point.y(), point.z())
+                }.orEmpty()
+                val leftPrediction = HandPoseClassifier.classifyWithConfidence(
+                    leftWorldPoints.ifEmpty { leftImagePoints },
+                    leftImagePoints
+                )
+                val fistClosed = leftPrediction?.let {
+                    it.name == "Closed_Fist" && it.confidence >= 0.50f
+                } == true
+                val palmY = if (leftImagePoints.size > 9) {
+                    val centerY = (leftImagePoints[0].y + leftImagePoints[9].y) * 0.5f
+                    mapToVisibleCrop(bitmap, leftImagePoints[0].x, centerY).second
+                } else {
+                    Float.NaN
+                }
+                leftFistScrollController.update(fistClosed, palmY)
+            }
+        } else {
+            leftFistScrollController.reset()
+            0f
         }
 
         val bestHandIndex = hands.indices.maxByOrNull { localIndex ->
@@ -505,7 +544,8 @@ class HandGestureEngine(
                 worldPitch = worldAim?.pitch,
                 capturedAtMs = capturedAtMs,
                 handSide = activeHandSide,
-                worldRay = worldRay
+                worldRay = worldRay,
+                leftFistScrollDelta = leftFistScrollDelta
             )
         )
     }
@@ -516,6 +556,7 @@ class HandGestureEngine(
         indexCursorFilter.reset()
         thumbCursorFilter.reset()
         activeHandSide = ""
+        leftFistScrollController.reset()
         gestureConfidenceFilter.reset()
         pinchRatioFilter.reset()
         contactClickController.reset()
@@ -556,6 +597,7 @@ class HandGestureEngine(
         closed = true
         pinchButtonController.reset()
         contactClickController.reset()
+        leftFistScrollController.reset()
         quickMenuHoldDetector.reset()
         runCatching { recognizer?.close() }
         recognizer = null
