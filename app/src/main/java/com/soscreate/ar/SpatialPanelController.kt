@@ -1,21 +1,16 @@
 package com.soscreate.ar
 
 import android.app.Activity
-import android.content.ComponentName
 import android.content.Context
-import android.content.ServiceConnection
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.media.Image
 import android.media.ImageReader
-import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
-import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
 import android.view.MotionEvent
-import rikka.shizuku.Shizuku
 import java.lang.ref.WeakReference
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -26,8 +21,6 @@ object SpatialPanelController {
     const val PANEL_WIDTH = 960
     const val PANEL_HEIGHT = 540
     const val MAX_WINDOWS = 3
-    private const val SHIZUKU_PERMISSION_REQUEST = 8314
-    private const val SERVICE_VERSION = 1
 
     private data class PendingOpen(
         val activity: WeakReference<Activity>,
@@ -52,64 +45,12 @@ object SpatialPanelController {
     private val touchDownTimes = ConcurrentHashMap<Int, Long>()
     private var context: Context? = null
     @Volatile private var host: IVrPanelHost? = null
-    private var serviceBound = false
-    private var listenersRegistered = false
     @Volatile private var focusedDisplayId: Int? = null
     private var pendingOpen: PendingOpen? = null
     private var pendingReady: (() -> Unit)? = null
     private var pendingError: ((String) -> Unit)? = null
     private var imageThread: HandlerThread? = null
     private var imageHandler: Handler? = null
-
-    private val serviceArgs: Shizuku.UserServiceArgs
-        get() = Shizuku.UserServiceArgs(ComponentName(context!!, VrPanelHostService::class.java))
-            .tag("com.soscreate.ar.spatial-panels")
-            .version(SERVICE_VERSION)
-            .daemon(true)
-            .processNameSuffix("vrpanels")
-
-    private val connection = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
-            val binder = service ?: run {
-                failPending("Shizuku подключился без системного сервиса окон")
-                return
-            }
-            host = IVrPanelHost.Stub.asInterface(binder)
-            val ready = pendingReady
-            pendingReady = null
-            pendingError = null
-            main.post { ready?.invoke() }
-        }
-
-        override fun onServiceDisconnected(name: ComponentName?) {
-            host = null
-            serviceBound = false
-            failPending("Системный сервис пространственных окон остановился. Перезапусти Shizuku.")
-        }
-    }
-
-    private val permissionListener = Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
-        if (requestCode == SHIZUKU_PERMISSION_REQUEST) {
-            if (grantResult == android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                bindService()
-            } else {
-                failPending("Разрешение Shizuku не выдано. Без него Android не разрешит запускать сторонние приложения на виртуальных экранах.")
-            }
-        }
-    }
-
-    private val binderListener = Shizuku.OnBinderReceivedListener {
-        if (pendingOpen != null && pendingReady != null) main.post { bindService() }
-    }
-
-    private fun registerListeners() {
-        if (listenersRegistered) return
-        runCatching {
-            Shizuku.addBinderReceivedListenerSticky(binderListener)
-            Shizuku.addRequestPermissionResultListener(permissionListener)
-            listenersRegistered = true
-        }
-    }
 
     fun addFrameListener(listener: (List<VrSpatialWindow>) -> Unit) {
         frameListeners += listener
@@ -122,48 +63,27 @@ object SpatialPanelController {
 
     fun connect(activity: Activity, onReady: () -> Unit, onError: (String) -> Unit) {
         context = activity.applicationContext
-        registerListeners()
         if (host?.asBinder()?.isBinderAlive == true) {
             onReady()
             return
         }
         pendingReady = onReady
         pendingError = onError
-
-        if (Build.VERSION.SDK_INT < 30 || runCatching { Shizuku.isPreV11() }.getOrDefault(true)) {
-            failPending("Пространственные приложения требуют Android 11 или новее.")
-            return
-        }
-        if (!runCatching { Shizuku.pingBinder() }.getOrDefault(false)) {
-            failPending("Shizuku не запущен. Установи Shizuku, включи «Отладка по Wi-Fi» и запусти службу.")
-            return
-        }
-        val permission = runCatching { Shizuku.checkSelfPermission() }
-            .getOrDefault(android.content.pm.PackageManager.PERMISSION_DENIED)
-        if (permission != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            runCatching { Shizuku.requestPermission(SHIZUKU_PERMISSION_REQUEST) }
-                .onFailure { failPending("Не удалось запросить разрешение Shizuku: ${it.message}") }
-            return
-        }
-        bindService()
-    }
-
-    private fun bindService() {
-        val ctx = context ?: return
-        if (host?.asBinder()?.isBinderAlive == true) {
+        VrBridgeManager.ensureStarted(activity) { error ->
+            if (error != null) {
+                failPending(error)
+                return@ensureStarted
+            }
+            val binder = VrBridgeProvider.currentBinder()
+            if (binder == null || !binder.isBinderAlive) {
+                failPending("Встроенный системный мост не передал Binder службы окон.")
+                return@ensureStarted
+            }
+            host = IVrPanelHost.Stub.asInterface(binder)
             val ready = pendingReady
             pendingReady = null
             pendingError = null
-            main.post { ready?.invoke() }
-            return
-        }
-        if (serviceBound) return
-        try {
-            serviceBound = true
-            Shizuku.bindUserService(serviceArgs, connection)
-        } catch (e: Throwable) {
-            serviceBound = false
-            failPending("Не удалось подключить службу окон Shizuku: ${e.message}")
+            ready?.invoke()
         }
     }
 
