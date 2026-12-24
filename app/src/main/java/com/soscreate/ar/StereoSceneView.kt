@@ -233,7 +233,8 @@ class StereoSceneView(
     companion object {
         const val BROWSER_KEYBOARD_DISPLAY_ID = Int.MIN_VALUE + 42
         private const val KEYBOARD_VIRTUAL_ID = Int.MIN_VALUE + 41
-        private const val KEYBOARD_PITCH_OFFSET = 18f
+        // A 12-degree world-space drop lets a small downward glance bring the keyboard to eye level.
+        private const val KEYBOARD_PITCH_OFFSET = 12f
         private const val KEYBOARD_DEFAULT_SCALE = 1.18f
         private const val KEYBOARD_EDGE_ZONE = 0.16f
         private const val KEY_BACKSPACE = "__BACKSPACE__"
@@ -1858,7 +1859,8 @@ class StereoSceneView(
     private fun panelRect(eye: RectF, leftEye: Boolean): RectF {
         val browserKeyboardVisible = sceneKind == SceneKind.SPACE &&
             panelFrame != null && spatialKeyboard?.displayId == BROWSER_KEYBOARD_DISPLAY_ID
-        val panelFitScale = if (browserKeyboardVisible) 0.86f else 1f
+        // Keep the browser in the upper field while typing; the keyboard owns the lower/central field.
+        val panelFitScale = if (browserKeyboardVisible) 0.68f else 1f
         val panelWidth = eye.width() * 0.94f * panelScale * panelFitScale
         val panelHeight = panelWidth * 9f / 16f
         val headLocked = ARSettings.isPanelHeadLocked(context)
@@ -1869,7 +1871,7 @@ class StereoSceneView(
                 browserAnchorX, browserAnchorY, browserAnchorZ, panelScale * 1.55f * panelFitScale, leftEye
             )
             val stereoShift = if (leftEye) -dp(1f) else dp(1f)
-            val verticalOffset = if (browserKeyboardVisible) -eye.height() * 0.14f else 0f
+            val verticalOffset = if (browserKeyboardVisible) -eye.height() * 0.31f else 0f
             return RectF(
                 rect.left + panelOffsetX + stereoShift,
                 rect.top + panelOffsetY + verticalOffset,
@@ -1885,7 +1887,7 @@ class StereoSceneView(
         )
         val stereoShift = if (leftEye) -dp(1f) else dp(1f)
         val centerX = eye.left + projection.x + panelOffsetX + stereoShift
-        val verticalOffset = if (browserKeyboardVisible) -eye.height() * 0.14f else 0f
+        val verticalOffset = if (browserKeyboardVisible) -eye.height() * 0.31f else 0f
         val centerY = eye.top + projection.y + panelOffsetY + verticalOffset
         return RectF(centerX - panelWidth / 2f, centerY - panelHeight / 2f,
             centerX + panelWidth / 2f, centerY + panelHeight / 2f)
