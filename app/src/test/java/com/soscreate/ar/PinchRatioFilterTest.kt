@@ -8,7 +8,7 @@ class PinchRatioFilterTest {
     @Test
     fun contactNeedsTwoFramesUnlessFingertipsAreClearlyTouching() {
         val filter = PinchRatioFilter()
-        assertFalse(filter.update(0.30f))
+        assertFalse(filter.update(0.27f))
         assertTrue(filter.update(0.27f))
     }
 
