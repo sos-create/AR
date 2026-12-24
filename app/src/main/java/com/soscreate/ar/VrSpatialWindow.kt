@@ -13,5 +13,9 @@ data class VrSpatialWindow(
     var scale: Float = 1f,
     val distance: Float = 2.35f,
     val curvature: Float = 0.34f,
-    var headLocked: Boolean = false
+    var headLocked: Boolean = false,
+    var worldAnchored: Boolean = false,
+    var anchorX: Float = Float.NaN,
+    var anchorY: Float = Float.NaN,
+    var anchorZ: Float = Float.NaN
 )

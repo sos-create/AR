@@ -84,6 +84,36 @@ object SpatialWindowRaycaster {
         return SpatialRayHit(nx, ny, distance)
     }
 
+    fun hitWorld(window: VrSpatialWindow, ray: WorldRay): SpatialRayHit? {
+        if (!window.worldAnchored || !window.anchorX.isFinite() || !window.anchorY.isFinite() || !window.anchorZ.isFinite()) return null
+        val yaw = radians(window.anchorYaw)
+        val pitch = radians(window.anchorPitch)
+        val normal = vec(sin(yaw) * cos(pitch), sin(pitch), -cos(yaw) * cos(pitch))
+        val right = vec(cos(yaw), 0f, sin(yaw))
+        val up = vec(-sin(yaw) * sin(pitch), cos(pitch), cos(yaw) * sin(pitch))
+        val origin = vec(ray.originX, ray.originY, ray.originZ)
+        val direction = vec(ray.directionX, ray.directionY, ray.directionZ)
+        val center = vec(window.anchorX, window.anchorY, window.anchorZ)
+        val denominator = dot(direction, normal)
+        if (denominator <= PARALLEL_EPSILON) return null
+        val distance = dot(subtract(center, origin), normal) / denominator
+        if (!distance.isFinite() || distance <= 0f || distance > 30f) return null
+        val point = add(origin, multiply(direction, distance))
+        val relative = subtract(point, center)
+        val scale = window.scale.coerceIn(0.45f, 2.4f)
+        val halfWidth = REFERENCE_DISTANCE * HALF_WIDTH_TANGENT_AT_REFERENCE * scale
+        val halfHeight = REFERENCE_DISTANCE * HALF_HEIGHT_TANGENT_AT_REFERENCE * scale
+        val nx = 0.5f + dot(relative, right) / (2f * halfWidth)
+        val ny = 0.5f - dot(relative, up) / (2f * halfHeight)
+        if (nx !in 0f..1f || ny !in 0f..1f) return null
+        return SpatialRayHit(nx, ny, distance)
+    }
+
+    fun nearestWorld(windows: List<VrSpatialWindow>, ray: WorldRay): Pair<VrSpatialWindow, SpatialRayHit>? =
+        windows.asSequence().filter { it.worldAnchored }
+            .mapNotNull { window -> hitWorld(window, ray)?.let { window to it } }
+            .minByOrNull { it.second.distance }
+
     /** Nearest panel wins when two curved panels overlap in the same line of sight. */
     fun nearest(
         windows: List<VrSpatialWindow>,
@@ -99,5 +129,8 @@ object SpatialWindowRaycaster {
     private data class Vec(val x: Float, val y: Float, val z: Float)
     private fun vec(x: Float, y: Float, z: Float) = Vec(x, y, z)
     private fun dot(a: Vec, b: Vec) = a.x * b.x + a.y * b.y + a.z * b.z
+    private fun subtract(a: Vec, b: Vec) = Vec(a.x - b.x, a.y - b.y, a.z - b.z)
+    private fun add(a: Vec, b: Vec) = Vec(a.x + b.x, a.y + b.y, a.z + b.z)
+    private fun multiply(a: Vec, value: Float) = Vec(a.x * value, a.y * value, a.z * value)
     private fun radians(degrees: Float) = degrees * Math.PI.toFloat() / 180f
 }

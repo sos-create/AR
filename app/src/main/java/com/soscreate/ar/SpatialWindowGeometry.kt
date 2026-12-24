@@ -62,6 +62,33 @@ object SpatialWindowGeometry {
         )
     }
 
+    fun projectWorld(
+        eyeLeft: Float, eyeTop: Float, eyeWidth: Float, eyeHeight: Float,
+        camera: WorldCameraPose,
+        anchorX: Float, anchorY: Float, anchorZ: Float,
+        scale: Float, leftEye: Boolean
+    ): SpatialWindowRect {
+        val dx = anchorX - camera.x
+        val dy = anchorY - camera.y
+        val dz = anchorZ - camera.z
+        val forward = camera.forward
+        val right = camera.right
+        val up = camera.up
+        val depth = dx * forward.x + dy * forward.y + dz * forward.z
+        if (!depth.isFinite() || depth <= 0.05f) return SpatialWindowRect(-100000f, -100000f, -99999f, -99999f)
+        val localX = dx * right.x + dy * right.y + dz * right.z
+        val localY = dx * up.x + dy * up.y + dz * up.z
+        val safeScale = scale.coerceIn(0.45f, 2.4f)
+        val halfWidth = REFERENCE_DISTANCE * 0.31f / HORIZONTAL_FOV_FACTOR * safeScale
+        val halfHeight = REFERENCE_DISTANCE * 0.174375f / VERTICAL_FOV_FACTOR * safeScale
+        val centerX = eyeLeft + eyeWidth * 0.5f + (localX / depth) * eyeWidth * HORIZONTAL_FOV_FACTOR +
+            (if (leftEye) -1f else 1f) * eyeWidth * EYE_BASELINE_FACTOR * (REFERENCE_DISTANCE / depth)
+        val centerY = eyeTop + eyeHeight * 0.5f - (localY / depth) * eyeHeight * VERTICAL_FOV_FACTOR
+        val halfWidthPx = halfWidth / depth * eyeWidth * HORIZONTAL_FOV_FACTOR
+        val halfHeightPx = halfHeight / depth * eyeHeight * VERTICAL_FOV_FACTOR
+        return SpatialWindowRect(centerX - halfWidthPx, centerY - halfHeightPx, centerX + halfWidthPx, centerY + halfHeightPx)
+    }
+
     /** Mesh vertices for a gently bowed screen. Android drawBitmapMesh expects row-major x/y pairs. */
     fun curvedMesh(rect: SpatialWindowRect, curvatureRadians: Float, columns: Int = 20): FloatArray {
         val safeColumns = columns.coerceAtLeast(2)

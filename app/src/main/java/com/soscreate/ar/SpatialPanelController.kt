@@ -29,6 +29,7 @@ object SpatialPanelController {
         val activityName: String,
         val headYaw: Float,
         val headPitch: Float,
+        val cameraPose: WorldCameraPose?,
         val onStatus: (String) -> Unit
     )
 
@@ -100,6 +101,7 @@ object SpatialPanelController {
         title: String,
         headYaw: Float,
         headPitch: Float,
+        cameraPose: WorldCameraPose? = null,
         onStatus: (String) -> Unit
     ) {
         if (synchronized(panels) { panels.values.any { it.window.packageName == packageName } }) {
@@ -117,7 +119,7 @@ object SpatialPanelController {
         }
         val pending = PendingOpen(
             WeakReference(activity), packageName, title, component.className,
-            headYaw, headPitch, onStatus
+            headYaw, headPitch, cameraPose, onStatus
         )
         pendingOpen = pending
         connect(activity, { pendingOpen?.let { openPending(it) } }, { message ->
@@ -164,12 +166,21 @@ object SpatialPanelController {
             packageName = pending.packageName,
             title = pending.title,
             bitmap = null,
-            anchorYaw = savedYaw ?: (pending.headYaw + spread),
-            anchorPitch = savedPitch ?: pending.headPitch,
+            anchorYaw = if (pending.cameraPose != null) pending.headYaw + spread else savedYaw ?: (pending.headYaw + spread),
+            anchorPitch = if (pending.cameraPose != null) pending.headPitch else savedPitch ?: pending.headPitch,
             scale = (savedScale ?: 1f).coerceIn(0.55f, 1.6f),
             distance = if (currentCount == 0) 2.25f else 2.45f,
-            headLocked = savedHeadLocked
-        )
+            headLocked = savedHeadLocked,
+            worldAnchored = pending.cameraPose != null && !savedHeadLocked
+        ).also { created ->
+            val camera = pending.cameraPose
+            if (camera != null && !savedHeadLocked) {
+                val direction = CameraRayGeometry.direction(WorldAim(created.anchorYaw, created.anchorPitch))
+                created.anchorX = camera.x + direction.x * created.distance
+                created.anchorY = camera.y + direction.y * created.distance
+                created.anchorZ = camera.z + direction.z * created.distance
+            }
+        }
 
         io.execute {
             val displayId = runCatching {
@@ -256,12 +267,21 @@ object SpatialPanelController {
         }
     }
 
-    fun updatePose(displayId: Int, yaw: Float, pitch: Float, scale: Float, headLocked: Boolean) {
+    fun updatePose(displayId: Int, yaw: Float, pitch: Float, scale: Float, headLocked: Boolean,
+        anchorX: Float = Float.NaN, anchorY: Float = Float.NaN, anchorZ: Float = Float.NaN) {
         val runtime = synchronized(panels) { panels[displayId] } ?: return
         runtime.window.anchorYaw = yaw
         runtime.window.anchorPitch = pitch
         runtime.window.scale = scale.coerceIn(0.55f, 1.6f)
         runtime.window.headLocked = headLocked
+        if (anchorX.isFinite() && anchorY.isFinite() && anchorZ.isFinite()) {
+            runtime.window.anchorX = anchorX
+            runtime.window.anchorY = anchorY
+            runtime.window.anchorZ = anchorZ
+            runtime.window.worldAnchored = !headLocked
+        } else if (headLocked || !runtime.window.anchorX.isFinite()) {
+            runtime.window.worldAnchored = false
+        }
         context?.getSharedPreferences("spatial_window_poses", Context.MODE_PRIVATE)
             ?.edit()
             ?.putString("pose_${runtime.window.packageName}", "$yaw,$pitch,${runtime.window.scale},$headLocked")

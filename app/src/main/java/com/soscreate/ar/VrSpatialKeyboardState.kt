@@ -9,5 +9,9 @@ data class VrSpatialKeyboardState(
     var headLocked: Boolean,
     var language: String = "ru",
     var symbols: Boolean = false,
-    var shifted: Boolean = false
+    var shifted: Boolean = false,
+    var worldAnchored: Boolean = false,
+    var anchorX: Float = Float.NaN,
+    var anchorY: Float = Float.NaN,
+    var anchorZ: Float = Float.NaN
 )
