@@ -108,6 +108,20 @@ class HandPoseClassifierTest {
     }
 
     @Test
+    fun rejectsThumbTuckedAgainstPalmEvenWhenThumbBonesAreStraight() {
+        val points = handPose(
+            index = FingerPose.EXTENDED,
+            middle = FingerPose.CURLED,
+            ring = FingerPose.CURLED,
+            little = FingerPose.CURLED
+        ).toMutableList()
+        points[2] = HandPoint(0.39f, 0.70f)
+        points[3] = HandPoint(0.34f, 0.66f)
+        points[4] = HandPoint(0.30f, 0.62f)
+        assertEquals("Pointing_Up", HandPoseClassifier.classify(points))
+    }
+
+    @Test
     fun recognizesPointingClickAtManyThreeDimensionalCameraAngles() {
         val points = handPose(
             index = FingerPose.EXTENDED,
