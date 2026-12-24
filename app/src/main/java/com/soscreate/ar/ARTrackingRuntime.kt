@@ -7,6 +7,8 @@ import android.os.Looper
 import android.view.Surface
 import androidx.core.content.ContextCompat
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /** Main-thread fan-out from the foreground camera service to the currently visible VR scene. */
 object ARTrackingRuntime {
@@ -21,6 +23,10 @@ object ARTrackingRuntime {
 
     private val main = Handler(Looper.getMainLooper())
     private val listeners = CopyOnWriteArrayList<Listener>()
+    // Camera frames are disposable snapshots. Keep only the newest frame while the UI
+    // thread is busy instead of queuing an unbounded stream of stale bitmaps.
+    private val pendingFrame = AtomicReference<android.graphics.Bitmap?>(null)
+    private val frameDispatchScheduled = AtomicBoolean(false)
 
     @Volatile private var lastPose = WorldAim(0f, 0f)
     @Volatile private var lastWorldPose: WorldCameraPose? = null
@@ -56,13 +62,30 @@ object ARTrackingRuntime {
     }
 
     fun publishFrame(bitmap: android.graphics.Bitmap) {
-        main.post {
-            val recipients = listeners.toList()
-            if (recipients.isEmpty()) {
-                if (!bitmap.isRecycled) bitmap.recycle()
-            } else {
-                recipients.forEach { it.onTrackingFrame(bitmap) }
+        val replaced = pendingFrame.getAndSet(bitmap)
+        if (replaced != null && replaced !== bitmap && !replaced.isRecycled) replaced.recycle()
+        dispatchLatestFrame()
+    }
+
+    private fun dispatchLatestFrame() {
+        if (!frameDispatchScheduled.compareAndSet(false, true)) return
+        val posted = main.post {
+            val bitmap = pendingFrame.getAndSet(null)
+            if (bitmap != null) {
+                val recipients = listeners.toList()
+                if (recipients.isEmpty()) {
+                    if (!bitmap.isRecycled) bitmap.recycle()
+                } else {
+                    recipients.forEach { it.onTrackingFrame(bitmap) }
+                }
             }
+            frameDispatchScheduled.set(false)
+            // A newer frame may have arrived while the previous one was being delivered.
+            if (pendingFrame.get() != null) dispatchLatestFrame()
+        }
+        if (!posted) {
+            frameDispatchScheduled.set(false)
+            pendingFrame.getAndSet(null)?.let { if (!it.isRecycled) it.recycle() }
         }
     }
 
