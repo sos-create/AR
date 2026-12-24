@@ -134,95 +134,77 @@ class GestureStabilizer(
 }
 
 
-/** Median smoothing plus hysteresis for thumb/index contact, tolerant of one noisy landmark frame. */
+/**
+ * Hysteresis for index/thumb contact. The previous median-based release kept pinch active
+ * while the fingertips had already separated, so subsequent taps were treated as holds.
+ * Entry is conservative; a clear separation or two release frames always ends a tap.
+ */
 class PinchRatioFilter(
-    private val enterRatio: Float = 0.40f,
-    private val exitRatio: Float = 0.54f,
-    private val strongContactRatio: Float = 0.20f,
+    private val enterRatio: Float = 0.28f,
+    private val exitRatio: Float = 0.40f,
+    private val strongContactRatio: Float = 0.14f,
     private val clearReleaseRatio: Float = 0.58f
 ) {
-    private val values = ArrayDeque<Float>()
     private var active = false
     private var enterFrames = 0
-    private var exitFrames = 0
+    private var releaseFrames = 0
+    private var missingFrames = 0
 
     fun update(rawRatio: Float?, dragging: Boolean = false): Boolean {
         if (rawRatio == null || !rawRatio.isFinite() || rawRatio !in 0f..2f) {
             enterFrames = 0
-            exitFrames++
-            if (exitFrames >= if (dragging) 3 else 2) {
-                active = false
-                exitFrames = 0
-                values.clear()
+            if (active) {
+                missingFrames++
+                if (missingFrames >= if (dragging) 3 else 2) release()
             }
             return active
         }
 
-        // A clearly opened hand is an unambiguous end of a tap. Release immediately so a
-        // fast second tap is not swallowed by the three-frame median window.
-        if (active && !dragging && rawRatio >= clearReleaseRatio) {
-            active = false
-            enterFrames = 0
-            exitFrames = 0
-            values.clear()
-            return false
-        }
-
-        // A clearly closed thumb/index contact starts immediately and discards stale open
-        // samples left by the previous tap.
-        if (!active && rawRatio <= strongContactRatio) {
-            active = true
-            enterFrames = 0
-            exitFrames = 0
-            values.clear()
-            values.addLast(rawRatio)
-            return true
-        }
-
-        if (!active && rawRatio >= clearReleaseRatio) {
-            values.clear()
-            enterFrames = 0
-            return false
-        }
-
-        values.addLast(rawRatio)
-        while (values.size > 3) values.removeFirst()
-        val sorted = values.sorted()
-        val ratio = sorted[sorted.size / 2]
-
+        missingFrames = 0
         if (!active) {
-            if (ratio < enterRatio) {
+            releaseFrames = 0
+            if (rawRatio <= strongContactRatio) {
+                active = true
+                enterFrames = 0
+                return true
+            }
+            if (rawRatio <= enterRatio) {
                 enterFrames++
                 if (enterFrames >= 2) {
                     active = true
                     enterFrames = 0
-                    exitFrames = 0
                 }
             } else {
                 enterFrames = 0
             }
+            return active
+        }
+
+        // Large fingertip separation is definitive even during a drag.
+        if (rawRatio >= clearReleaseRatio) {
+            release()
+            return false
+        }
+
+        // Smaller separations need consecutive evidence to avoid one-frame tracking noise.
+        if (rawRatio >= exitRatio) {
+            releaseFrames++
+            if (releaseFrames >= if (dragging) 3 else 2) release()
         } else {
-            val releaseThreshold = if (dragging) exitRatio + 0.12f else exitRatio
-            if (ratio > releaseThreshold) {
-                exitFrames++
-                if (exitFrames >= if (dragging) 3 else 2) {
-                    active = false
-                    exitFrames = 0
-                    enterFrames = 0
-                    values.clear()
-                }
-            } else {
-                exitFrames = 0
-            }
+            releaseFrames = 0
         }
         return active
     }
 
-    fun reset(): Boolean {
-        values.clear()
+    private fun release() {
         active = false
         enterFrames = 0
-        exitFrames = 0
+        releaseFrames = 0
+        missingFrames = 0
+    }
+
+    fun reset(): Boolean {
+        release()
         return false
     }
 }
