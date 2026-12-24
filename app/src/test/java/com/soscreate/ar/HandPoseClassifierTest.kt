@@ -72,13 +72,40 @@ class HandPoseClassifierTest {
     }
 
     @Test
-    fun recognizesPointingUpWhenOnlyTheIndexFingerIsExtended() {
+    fun recognizesPointingUpWhenOnlyTheIndexFingerIsExtendedAndThumbIsFolded() {
         assertEquals("Pointing_Up", HandPoseClassifier.classify(handPose(
             index = FingerPose.EXTENDED,
             middle = FingerPose.CURLED,
             ring = FingerPose.CURLED,
             little = FingerPose.CURLED
         )))
+    }
+
+    @Test
+    fun recognizesPointingClickWhenThumbExtends() {
+        val points = handPose(
+            index = FingerPose.EXTENDED,
+            middle = FingerPose.CURLED,
+            ring = FingerPose.CURLED,
+            little = FingerPose.CURLED
+        ).toMutableList()
+        setThumbExtended(points)
+        assertEquals("Pointing_Click", HandPoseClassifier.classify(points))
+    }
+
+    @Test
+    fun recognizesPointingClickWhenTheWholeHandIsRotated() {
+        val points = handPose(
+            index = FingerPose.EXTENDED,
+            middle = FingerPose.CURLED,
+            ring = FingerPose.CURLED,
+            little = FingerPose.CURLED
+        ).toMutableList()
+        setThumbExtended(points)
+        val rotated = points.map { point ->
+            HandPoint(0.5f - (point.y - 0.5f), 0.5f + (point.x - 0.5f), point.z)
+        }
+        assertEquals("Pointing_Click", HandPoseClassifier.classify(rotated, rotated))
     }
 
     @Test
@@ -119,6 +146,12 @@ class HandPoseClassifierTest {
         points[3] = HandPoint(0.34f, 0.72f)
         points[4] = HandPoint(0.30f, 0.70f)
         return points
+    }
+
+    private fun setThumbExtended(points: MutableList<HandPoint>) {
+        points[2] = HandPoint(0.39f, 0.70f)
+        points[3] = HandPoint(0.29f, 0.70f)
+        points[4] = HandPoint(0.20f, 0.70f)
     }
 
     private fun setFinger(
