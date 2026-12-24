@@ -256,12 +256,48 @@ class StereoSceneView(
         invalidate()
     }
 
+    private fun worldAnchorPoint(anchorYaw: Float, anchorPitch: Float, distance: Float): FloatArray? {
+        val camera = worldCameraPose ?: return null
+        val direction = CameraRayGeometry.direction(WorldAim(anchorYaw, anchorPitch))
+        return floatArrayOf(
+            camera.x + direction.x * distance,
+            camera.y + direction.y * distance,
+            camera.z + direction.z * distance
+        )
+    }
+
     fun currentHeadYaw(): Float = yaw
     fun currentHeadPitch(): Float = pitch
     fun currentWorldCameraPose(): WorldCameraPose? = worldCameraPose
 
     fun setWorldCameraPose(pose: WorldCameraPose?) {
+        val previous = worldCameraPose
         worldCameraPose = pose
+        if (pose == null && previous != null) {
+            spatialWindows.filter { it.worldAnchored }.forEach { window ->
+                val relativeYaw = SpatialWindowGeometry.shortestAngle(window.anchorYaw - previous.yaw)
+                val relativePitch = (window.anchorPitch - previous.pitch).coerceIn(-78f, 78f)
+                window.worldAnchored = false
+                window.anchorX = Float.NaN
+                window.anchorY = Float.NaN
+                window.anchorZ = Float.NaN
+                window.anchorYaw = relativeYaw
+                window.anchorPitch = relativePitch
+                onSpatialWindowPoseChanged?.invoke(window.displayId, relativeYaw, relativePitch,
+                    window.scale, false, Float.NaN, Float.NaN, Float.NaN)
+            }
+            if (browserWorldAnchored) {
+                panelAnchorYaw = SpatialWindowGeometry.shortestAngle(panelAnchorYaw - previous.yaw)
+                panelAnchorPitch = (panelAnchorPitch - previous.pitch).coerceIn(-78f, 78f)
+                browserWorldAnchored = false
+            }
+            spatialKeyboard?.let {
+                it.worldAnchored = false
+                it.anchorX = Float.NaN
+                it.anchorY = Float.NaN
+                it.anchorZ = Float.NaN
+            }
+        }
         if (pose != null) {
             yaw = pose.yaw
             pitch = pose.pitch
@@ -350,7 +386,8 @@ class StereoSceneView(
                 rebasedYaw,
                 rebasedPitch,
                 window.scale,
-                false
+                false,
+                Float.NaN, Float.NaN, Float.NaN
             )
         }
     }
@@ -478,7 +515,10 @@ class StereoSceneView(
                 if (grabbed != null) {
                     val nextScale = (grabbed.scale * ratio).coerceIn(0.55f, 1.6f)
                     onSpatialWindowPoseChanged?.invoke(
-                        grabbed.displayId, grabbed.anchorYaw, grabbed.anchorPitch, nextScale, grabbed.headLocked
+                        grabbed.displayId, grabbed.anchorYaw, grabbed.anchorPitch, nextScale, grabbed.headLocked,
+                        if (grabbed.worldAnchored) grabbed.anchorX else Float.NaN,
+                        if (grabbed.worldAnchored) grabbed.anchorY else Float.NaN,
+                        if (grabbed.worldAnchored) grabbed.anchorZ else Float.NaN
                     )
                 } else {
                     panelScale = (panelScale * ratio).coerceIn(0.58f, 1.65f)
@@ -816,8 +856,12 @@ class StereoSceneView(
                     } else -(y - panelGrabLastY) * 82f
                     val nextYaw = SpatialWindowGeometry.shortestAngle(window.anchorYaw + yawDelta)
                     val nextPitch = (window.anchorPitch + pitchDelta).coerceIn(-78f, 78f)
+                    val position = worldAnchorPoint(nextYaw, nextPitch, window.distance)
                     onSpatialWindowPoseChanged?.invoke(
-                        window.displayId, nextYaw, nextPitch, window.scale, window.headLocked
+                        window.displayId, nextYaw, nextPitch, window.scale, window.headLocked,
+                        position?.get(0) ?: if (window.worldAnchored) window.anchorX else Float.NaN,
+                        position?.get(1) ?: if (window.worldAnchored) window.anchorY else Float.NaN,
+                        position?.get(2) ?: if (window.worldAnchored) window.anchorZ else Float.NaN
                     )
                 }
                 SpatialGrabMode.RESIZE -> {
@@ -827,7 +871,10 @@ class StereoSceneView(
                     val nextScale = (window.scale * (1f + yawDelta * 0.045f))
                         .coerceIn(0.55f, 1.6f)
                     onSpatialWindowPoseChanged?.invoke(
-                        window.displayId, window.anchorYaw, window.anchorPitch, nextScale, window.headLocked
+                        window.displayId, window.anchorYaw, window.anchorPitch, nextScale, window.headLocked,
+                        if (window.worldAnchored) window.anchorX else Float.NaN,
+                        if (window.worldAnchored) window.anchorY else Float.NaN,
+                        if (window.worldAnchored) window.anchorZ else Float.NaN
                     )
                 }
                 SpatialGrabMode.TOUCH -> {
@@ -855,13 +902,26 @@ class StereoSceneView(
                     panelAnchorYaw = yaw
                     panelAnchorPitch = pitch
                     ARSettings.setPanelHeadLocked(context, false)
+                    worldCameraPose?.let { camera ->
+                        val f = camera.forward
+                        browserAnchorX = camera.x + f.x * 2.35f
+                        browserAnchorY = camera.y + f.y * 2.35f
+                        browserAnchorZ = camera.z + f.z * 2.35f
+                        browserWorldAnchored = true
+                    }
                 }
                 panelAnchorYaw = SpatialAnchorLogic.shortestAngle(
-                    panelAnchorYaw + (x - panelGrabLastX) * 105f,
-                    0f
+                    panelAnchorYaw + (x - panelGrabLastX) * 105f, 0f
                 )
-                panelAnchorPitch = (panelAnchorPitch - (y - panelGrabLastY) * 82f)
-                    .coerceIn(-82f, 82f)
+                panelAnchorPitch = (panelAnchorPitch - (y - panelGrabLastY) * 82f).coerceIn(-82f, 82f)
+                worldAnchorPoint(panelAnchorYaw, panelAnchorPitch, 2.35f)?.let { position ->
+                    browserAnchorX = position[0]
+                    browserAnchorY = position[1]
+                    browserAnchorZ = position[2]
+                    browserWorldAnchored = true
+                    panelOffsetX = 0f
+                    panelOffsetY = 0f
+                }
             }
             PanelGrabMode.RESIZE -> {
                 val px = eye.left + eye.width() * x.coerceIn(0f, 1f)
@@ -1765,6 +1825,25 @@ class StereoSceneView(
                 val rect = spatialRect(windowHit.first, eye, leftEye)
                 (rect.left + windowHit.second.x * rect.width) to (rect.top + windowHit.second.y * rect.height)
             }
+            worldRay != null && worldCameraPose != null -> {
+                val marker = VrSpatialWindow(
+                    displayId = KEYBOARD_VIRTUAL_ID - 1,
+                    packageName = "cursor",
+                    title = "",
+                    bitmap = null,
+                    anchorYaw = worldAim?.yaw ?: worldRay.toAim().yaw,
+                    anchorPitch = worldAim?.pitch ?: worldRay.toAim().pitch,
+                    scale = 0.015f,
+                    distance = 2.35f,
+                    headLocked = false,
+                    worldAnchored = true,
+                    anchorX = worldRay.originX + worldRay.directionX * 2.35f,
+                    anchorY = worldRay.originY + worldRay.directionY * 2.35f,
+                    anchorZ = worldRay.originZ + worldRay.directionZ * 2.35f
+                )
+                val rect = spatialRect(marker, eye, leftEye)
+                rect.centerX to rect.centerY
+            }
             worldAim != null -> {
                 val marker = VrSpatialWindow(
                     displayId = KEYBOARD_VIRTUAL_ID - 1,
@@ -1876,18 +1955,34 @@ class StereoSceneView(
                     hit.x >= 0.84f && hit.x < 0.92f && hit.y <= 0.16f -> toggleSpatialKeyboard(hit.window)
                     hit.x <= 0.15f && hit.y <= 0.16f -> {
                         val lock = !hit.window.headLocked
+                        val nextYaw = if (lock) yaw else hit.window.anchorYaw
+                        val nextPitch = if (lock) pitch else hit.window.anchorPitch
+                        val position = if (lock) null else worldAnchorPoint(nextYaw, nextPitch, hit.window.distance)
                         onSpatialWindowPoseChanged?.invoke(
-                            hit.window.displayId,
-                            if (lock) yaw else hit.window.anchorYaw,
-                            if (lock) pitch else hit.window.anchorPitch,
-                            hit.window.scale,
-                            lock
+                            hit.window.displayId, nextYaw, nextPitch, hit.window.scale, lock,
+                            position?.get(0) ?: Float.NaN,
+                            position?.get(1) ?: Float.NaN,
+                            position?.get(2) ?: Float.NaN
                         )
                     }
                     else -> onSpatialWindowTap?.invoke(hit.window.displayId, hit.x, hit.y)
                 }
                 return
             }
+        }
+
+        val browserRayHit = if (browserWorldAnchored && pointerWorldRay != null) {
+            val browserWindow = VrSpatialWindow(
+                displayId = KEYBOARD_VIRTUAL_ID + 1, packageName = "browser", title = "Браузер",
+                bitmap = null, anchorYaw = panelAnchorYaw, anchorPitch = panelAnchorPitch,
+                scale = panelScale * 1.45f, distance = 2.35f, headLocked = false,
+                worldAnchored = true, anchorX = browserAnchorX, anchorY = browserAnchorY, anchorZ = browserAnchorZ
+            )
+            SpatialWindowRaycaster.hitWorld(browserWindow, pointerWorldRay!!)
+        } else null
+        if (browserRayHit != null) {
+            onPanelTap?.invoke(browserRayHit.x, browserRayHit.y)
+            return
         }
 
         val panel = panelRect(eye, true)
