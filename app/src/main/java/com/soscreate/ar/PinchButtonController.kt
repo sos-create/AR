@@ -2,12 +2,12 @@ package com.soscreate.ar
 
 /**
  * Two short index-to-thumb taps make a click. The second contact becomes a
- * grab only after being held for two seconds. The first tap expires after
- * three seconds. Tracking loss always releases an active grab.
+ * grab only after being held for two seconds. The second contact must start within
+ * 1.1 seconds after the first release. Tracking loss always releases an active grab.
  */
 class PinchButtonController(
-    private val firstTapMaxMs: Long = 450L,
-    private val doubleTapWindowMs: Long = 3_000L,
+    private val firstTapMaxMs: Long = 650L,
+    private val doubleTapWindowMs: Long = 1_100L,
     private val holdThresholdMs: Long = 2_000L
 ) {
     enum class Signal { NONE, CLICK, DOWN, UP }

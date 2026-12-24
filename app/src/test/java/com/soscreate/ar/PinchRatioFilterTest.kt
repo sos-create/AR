@@ -28,6 +28,14 @@ class PinchRatioFilterTest {
     }
 
     @Test
+    fun clearlyOpenedGapAllowsImmediateSecondTap() {
+        val filter = PinchRatioFilter()
+        assertTrue(filter.update(0.10f))
+        assertFalse(filter.update(0.60f))
+        assertTrue(filter.update(0.10f))
+    }
+
+    @Test
     fun missingFrameDoesNotImmediatelyDropDraggedPinch() {
         val filter = PinchRatioFilter()
         assertTrue(filter.update(0.10f, dragging = true))

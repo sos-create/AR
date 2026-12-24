@@ -102,6 +102,15 @@ class StereoSceneView(
         color = Color.argb(225, 214, 255, 247)
         style = Paint.Style.FILL
     }
+    private val thumbAnchorRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(255, 194, 75)
+        style = Paint.Style.STROKE
+        strokeWidth = dp(2.4f)
+    }
+    private val thumbAnchorCenterPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        style = Paint.Style.FILL
+    }
     private val handPalmEdgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.argb(175, 145, 255, 232)
         style = Paint.Style.STROKE
@@ -169,6 +178,10 @@ class StereoSceneView(
     private var gestureConfidence = 0f
     private var detectedLandmarks: List<List<HandPoint>> = emptyList()
     private var pinchDetected = false
+    private var thumbContactActive = false
+    private var clickMarkerUntilMs = 0L
+    private var clickMarkerX = 0f
+    private var clickMarkerY = 0f
     private var twoHandsDetected = false
     private var lastActionTime = 0L
     private var lastRecenterTime = 0L
@@ -339,6 +352,13 @@ class StereoSceneView(
         pointerX = input.x
         pointerY = input.y
         pointerVisible = input.handCount > 0
+        thumbContactActive = input.pinch
+        if (input.buttonSignal == "CLICK") {
+            // The engine keeps x/y on the last thumb-tip frame for this release event.
+            clickMarkerX = input.x
+            clickMarkerY = input.y
+            clickMarkerUntilMs = android.os.SystemClock.elapsedRealtime() + 420L
+        }
 
         detectedHandCount = input.handCount
         detectedGesture = input.gesture
@@ -376,6 +396,7 @@ class StereoSceneView(
             spatialGrabMode = SpatialGrabMode.NONE
             panelGrabMode = PanelGrabMode.NONE
             wasPinching = false
+            thumbContactActive = false
         }
 
         if (sceneKind == SceneKind.SPACE && input.twoHandSpread != null) {
@@ -829,6 +850,7 @@ class StereoSceneView(
 
         drawHandSkeleton(canvas, eye)
         drawPointer(canvas, eye, leftEye)
+        drawThumbAnchor(canvas, eye)
         canvas.drawRoundRect(eye, dp(8f), dp(8f), borderPaint)
         canvas.restoreToCount(clipSave)
     }
@@ -1639,10 +1661,46 @@ class StereoSceneView(
         }
         val centerX = point.first
         val centerY = point.second
-        fillPaint.color = Color.argb(70, 139, 124, 255)
-        canvas.drawCircle(centerX, centerY, dp(15f), fillPaint)
-        fillPaint.color = Color.WHITE
-        canvas.drawCircle(centerX, centerY, dp(4f), fillPaint)
+        val contactVisual = pinchDetected || android.os.SystemClock.elapsedRealtime() < clickMarkerUntilMs
+        fillPaint.color = if (contactVisual) {
+            Color.argb(105, 255, 181, 65)
+        } else {
+            Color.argb(70, 139, 124, 255)
+        }
+        canvas.drawCircle(centerX, centerY, dp(if (contactVisual) 18f else 15f), fillPaint)
+        fillPaint.color = if (contactVisual) Color.rgb(255, 213, 122) else Color.WHITE
+        canvas.drawCircle(centerX, centerY, dp(if (contactVisual) 5f else 4f), fillPaint)
+        if (contactVisual) {
+            thumbAnchorRingPaint.strokeWidth = dp(2f)
+            canvas.drawCircle(centerX, centerY, dp(10f), thumbAnchorRingPaint)
+        }
+    }
+
+    /**
+     * A second reticle is drawn over the camera hand image itself. It is anchored to landmark
+     * 4 (thumb tip), and stays at the released thumb position briefly so the click is visible.
+     */
+    private fun drawThumbAnchor(canvas: Canvas, eye: RectF) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        val showingClick = now < clickMarkerUntilMs
+        if (!thumbContactActive && !showingClick) return
+
+        val nx = if (thumbContactActive) pointerX else clickMarkerX
+        val ny = if (thumbContactActive) pointerY else clickMarkerY
+        if (nx !in 0f..1f || ny !in 0f..1f) return
+
+        val centerX = eye.left + nx * eye.width()
+        val centerY = eye.top + ny * eye.height()
+        val pulse = if (showingClick && !thumbContactActive) {
+            1f - ((clickMarkerUntilMs - now).toFloat() / 420f).coerceIn(0f, 1f)
+        } else 0f
+        val radius = dp(if (thumbContactActive) 12f else 10f + pulse * 7f)
+
+        thumbAnchorRingPaint.color = if (showingClick) Color.rgb(115, 255, 194)
+            else Color.rgb(255, 194, 75)
+        thumbAnchorRingPaint.strokeWidth = dp(2.5f)
+        canvas.drawCircle(centerX, centerY, radius, thumbAnchorRingPaint)
+        canvas.drawCircle(centerX, centerY, dp(3.4f), thumbAnchorCenterPaint)
     }
 
     private fun dispatchScreenTap(screenX: Float, screenY: Float) {

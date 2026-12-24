@@ -7,10 +7,6 @@ import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.gesturerecognizer.GestureRecognizer
-import java.io.File
-import java.io.FileOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
 import java.nio.ByteBuffer
 import kotlin.math.hypot
 import kotlin.math.min
@@ -45,8 +41,6 @@ class HandGestureEngine(
     private val headPoseAt: (Long) -> WorldAim? = { null }
 ) {
     companion object {
-        private const val MODEL_URL =
-            "https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task"
         private const val MIN_MODEL_BYTES = 1_000_000L
         private const val OWNER_MATCH_THRESHOLD = 0.20f
         private const val CALIBRATION_MIN_SAMPLES = 12
@@ -63,6 +57,7 @@ class HandGestureEngine(
     private var closed = false
 
     private var pinchActive = false
+    private val pinchCursorAnchor = PinchCursorAnchor()
     private var activeHandSide = ""
     private var lastMediaPipeTimestampMs = 0L
     private val gestureConfidenceFilter = HandGestureConfidence()
@@ -73,14 +68,11 @@ class HandGestureEngine(
     private var calibrationActive = ARSettings.isOwnerHandCalibrationRequested(appContext)
     private var calibrationFrames = 0
     private var lastCalibrationStatus = 0L
-    private var lastOwnerMismatchStatus = 0L
     private val calibrationSamples = mutableMapOf<String, MutableList<FloatArray>>()
 
     init {
         if (calibrationActive) {
-            onStatus("Калибровка рук владельца: покажи обе руки перед камерой")
-        } else if (!ARSettings.hasOwnerHandProfiles(appContext)) {
-            onStatus("Руки заблокированы до калибровки владельца в настройках")
+            onStatus("Калибровка профиля рук · управление уже доступно")
         }
         Thread({ initialize() }, "AR-Gesture-Model").apply {
             isDaemon = true
@@ -91,10 +83,8 @@ class HandGestureEngine(
     private fun initialize() {
         try {
             onStatus("Загрузка модели распознавания рук…")
-            val model = obtainModel()
+            val bytes = obtainModel()
             if (closed) return
-
-            val bytes = model.readBytes()
             val directBuffer = ByteBuffer.allocateDirect(bytes.size)
             directBuffer.put(bytes)
             directBuffer.rewind()
@@ -119,68 +109,23 @@ class HandGestureEngine(
             }
             recognizer = created
             onStatus(
-                if (calibrationActive) "Модель готова · выполняется калибровка рук"
-                else if (ARSettings.hasOwnerHandProfiles(appContext)) "Распознавание готово · фильтр владельца активен"
-                else "Распознавание готово · требуется калибровка владельца"
+                if (calibrationActive) "Модель жестов готова · профиль калибруется"
+                else "Модель жестов готова · управление активно"
             )
         } catch (error: Exception) {
             onStatus("Жесты недоступны: " + (error.message ?: "ошибка модели"))
         }
     }
 
-    private fun obtainModel(): File {
-        val directory = File(appContext.filesDir, "models")
-        if (!directory.exists() && !directory.mkdirs()) {
-            throw IllegalStateException("Не удалось создать папку модели")
+    /** The gesture model is packaged inside the APK; runtime network access is not required. */
+    private fun obtainModel(): ByteArray =
+        appContext.assets.open("gesture_recognizer.task").use { input ->
+            val bytes = input.readBytes()
+            if (bytes.size < MIN_MODEL_BYTES) {
+                throw IllegalStateException("Встроенная модель жестов повреждена или неполная")
+            }
+            bytes
         }
-
-        val model = File(directory, "gesture_recognizer.task")
-        if (model.exists() && model.length() >= MIN_MODEL_BYTES) return model
-
-        val temporary = File(directory, "gesture_recognizer.download")
-        if (temporary.exists()) temporary.delete()
-
-        val connection = (URL(MODEL_URL).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 20_000
-            readTimeout = 60_000
-            instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "ARHeadset-Android")
-        }
-
-        try {
-            connection.connect()
-            val response = connection.responseCode
-            if (response !in 200..299) {
-                throw IllegalStateException("Сервер модели ответил HTTP $response")
-            }
-
-            connection.inputStream.use { input ->
-                FileOutputStream(temporary).use { output ->
-                    input.copyTo(output)
-                    output.fd.sync()
-                }
-            }
-
-            if (temporary.length() < MIN_MODEL_BYTES) {
-                throw IllegalStateException("Скачанный файл модели неполный")
-            }
-
-            if (model.exists() && !model.delete()) {
-                throw IllegalStateException("Не удалось заменить старую модель")
-            }
-            if (!temporary.renameTo(model)) {
-                temporary.copyTo(model, overwrite = true)
-                temporary.delete()
-            }
-        } catch (error: Exception) {
-            temporary.delete()
-            throw error
-        } finally {
-            connection.disconnect()
-        }
-
-        return model
-    }
 
     fun process(bitmap: Bitmap) = process(bitmap, SystemClock.elapsedRealtime())
 
@@ -201,78 +146,46 @@ class HandGestureEngine(
 
             if (calibrationActive) {
                 collectOwnerCalibration(rawHands, handedness, worldHands)
-                if (calibrationActive) {
-                    publishHands(
-                        bitmap = bitmap,
-                        hands = rawHands,
-                        categories = rawCategories,
-                        handedness = handedness,
-                        worldHands = worldHands,
-                        originalIndices = rawHands.indices.toList(),
-                        allowActions = false,
-                        capturedAtMs = capturedAtMs
-                    )
-                    return
-                }
             }
 
-            val ownerIndices = rawHands.indices.filter { index ->
-                val side = handedness.getOrNull(index)?.firstOrNull()?.categoryName().orEmpty()
-                val reference = ARSettings.ownerHandProfile(appContext, side)
-                val candidate = worldHands.getOrNull(index)?.let { points ->
-                    HandOwnerFingerprint.create(
-                        points.map { point ->
-                            HandVectorPoint(point.x(), point.y(), point.z())
-                        }
-                    )
-                }
-                reference != null && candidate != null &&
-                    HandOwnerFingerprint.matches(
-                        reference,
-                        candidate,
-                        OWNER_MATCH_THRESHOLD
-                    )
-            }
-
-            if (ownerIndices.isEmpty()) {
-                if (rawHands.isNotEmpty()) {
-                    // Keep the visual tracker alive even when the saved owner profile no
-                    // longer matches this hand pose. Actions remain disabled until calibration
-                    // matches, so another person cannot operate the interface by this fallback.
-                    val now = SystemClock.elapsedRealtime()
-                    if (now - lastOwnerMismatchStatus >= 2_000L) {
-                        lastOwnerMismatchStatus = now
-                        onStatus(
-                            if (ARSettings.hasOwnerHandProfiles(appContext)) {
-                                "Рука обнаружена, но профиль владельца не совпал · повтори калибровку"
-                            } else {
-                                "Рука обнаружена · для управления нужна калибровка владельца"
-                            }
-                        )
-                    }
-                    publishHands(
-                        bitmap = bitmap,
-                        hands = rawHands,
-                        categories = rawCategories,
-                        handedness = handedness,
-                        worldHands = worldHands,
-                        originalIndices = rawHands.indices.toList(),
-                        allowActions = false,
-                        capturedAtMs = capturedAtMs
-                    )
-                } else {
-                    publishNoHands()
-                }
+            if (rawHands.isEmpty()) {
+                publishNoHands()
                 return
             }
 
+            // An owner profile is an optional preference, never a hidden prerequisite for input.
+            // If it is absent or temporarily fails to match due to a changed hand pose, use the
+            // tracked hands instead of silently disabling every gesture on a fresh install.
+            val matchingOwnerIndices = if (ARSettings.hasOwnerHandProfiles(appContext)) {
+                rawHands.indices.filter { index ->
+                    val side = handedness.getOrNull(index)?.firstOrNull()?.categoryName().orEmpty()
+                    val reference = ARSettings.ownerHandProfile(appContext, side)
+                    val candidate = worldHands.getOrNull(index)?.let { points ->
+                        HandOwnerFingerprint.create(
+                            points.map { point ->
+                                HandVectorPoint(point.x(), point.y(), point.z())
+                            }
+                        )
+                    }
+                    reference != null && candidate != null &&
+                        HandOwnerFingerprint.matches(
+                            reference,
+                            candidate,
+                            OWNER_MATCH_THRESHOLD
+                        )
+                }
+            } else {
+                emptyList()
+            }
+            val actionIndices = matchingOwnerIndices.ifEmpty { rawHands.indices.toList() }
+
             publishHands(
                 bitmap = bitmap,
-                hands = ownerIndices.map { rawHands[it] },
+                hands = actionIndices.map { rawHands[it] },
                 categories = rawCategories,
                 handedness = handedness,
                 worldHands = worldHands,
-                originalIndices = ownerIndices,
+                originalIndices = actionIndices,
                 allowActions = true,
                 capturedAtMs = capturedAtMs
             )
@@ -328,8 +241,8 @@ class HandGestureEngine(
                 ARSettings.finishOwnerHandCalibration(appContext)
                 calibrationActive = false
                 onStatus(
-                    if (saved == 2) "Калибровка завершена · распознаются только две руки владельца"
-                    else "Калибровка завершена для одной руки · для управления двумя руками повтори калибровку"
+                    if (saved == 2) "Профили обеих рук сохранены · управление активно"
+                    else "Профиль руки сохранён · управление активно"
                 )
                 calibrationSamples.clear()
             }
@@ -393,20 +306,34 @@ class HandGestureEngine(
 
         val indexTip = pointerHand.getOrNull(8)
         val thumbTip = pointerHand.getOrNull(4)
+        val indexCursor = mapToVisibleCrop(
+            bitmap,
+            indexTip?.x() ?: 0.5f,
+            indexTip?.y() ?: 0.5f
+        )
+        val thumbCursor = thumbTip?.let { mapToVisibleCrop(bitmap, it.x(), it.y()) }
 
-        val sourceX: Float
-        val sourceY: Float
-        if (pinchActive && thumbTip != null) {
-            // During a pinch, anchor the cursor to the visible thumb tip (not the
-            // midpoint between fingertips), so the virtual click lands where the thumb touches.
-            sourceX = thumbTip.x()
-            sourceY = thumbTip.y()
+        // Resolve the button transition before choosing coordinates. On the release frame
+        // pinchActive is already false, but CLICK must still use the last thumb-tip position.
+        val buttonSignal = if (allowActions) {
+            pinchButtonController.update(
+                contact = pinchActive,
+                handPresent = true,
+                nowMs = SystemClock.elapsedRealtime()
+            )
         } else {
-            // Pointing mode: the index fingertip is the cursor.
-            sourceX = indexTip?.x() ?: 0.5f
-            sourceY = indexTip?.y() ?: 0.5f
+            pinchCursorAnchor.reset()
+            pinchButtonController.reset()
         }
-        val (cursorX, cursorY) = mapToVisibleCrop(bitmap, sourceX, sourceY)
+
+        val cursor = pinchCursorAnchor.resolve(
+            indexCursor = indexCursor,
+            thumbCursor = thumbCursor,
+            pinchActive = pinchActive,
+            signal = buttonSignal
+        )
+        val cursorX = cursor.first
+        val cursorY = cursor.second
 
         val sourceCategoryIndex = originalIndices[activeHandIndex]
         val firstCategory = categories.getOrNull(sourceCategoryIndex)?.firstOrNull()
@@ -495,16 +422,6 @@ class HandGestureEngine(
             }
         }
 
-        val buttonSignal = if (allowActions) {
-            pinchButtonController.update(
-                contact = pinchActive,
-                handPresent = true,
-                nowMs = SystemClock.elapsedRealtime()
-            )
-        } else {
-            pinchButtonController.reset()
-        }
-
         onInput(
             HandInput(
                 x = cursorX,
@@ -529,6 +446,7 @@ class HandGestureEngine(
 
     private fun publishNoHands() {
         pinchActive = false
+        pinchCursorAnchor.reset()
         activeHandSide = ""
         gestureConfidenceFilter.reset()
         pinchRatioFilter.reset()

@@ -123,9 +123,10 @@ class GestureStabilizer(
 
 /** Median smoothing plus hysteresis for thumb/index contact, tolerant of one noisy landmark frame. */
 class PinchRatioFilter(
-    private val enterRatio: Float = 0.36f,
-    private val exitRatio: Float = 0.49f,
-    private val strongContactRatio: Float = 0.17f
+    private val enterRatio: Float = 0.40f,
+    private val exitRatio: Float = 0.54f,
+    private val strongContactRatio: Float = 0.20f,
+    private val clearReleaseRatio: Float = 0.58f
 ) {
     private val values = ArrayDeque<Float>()
     private var active = false
@@ -136,8 +137,39 @@ class PinchRatioFilter(
         if (rawRatio == null || !rawRatio.isFinite() || rawRatio !in 0f..2f) {
             enterFrames = 0
             exitFrames++
-            if (exitFrames >= if (dragging) 3 else 2) active = false
+            if (exitFrames >= if (dragging) 3 else 2) {
+                active = false
+                exitFrames = 0
+                values.clear()
+            }
             return active
+        }
+
+        // A clearly opened hand is an unambiguous end of a tap. Release immediately so a
+        // fast second tap is not swallowed by the three-frame median window.
+        if (active && !dragging && rawRatio >= clearReleaseRatio) {
+            active = false
+            enterFrames = 0
+            exitFrames = 0
+            values.clear()
+            return false
+        }
+
+        // A clearly closed thumb/index contact starts immediately and discards stale open
+        // samples left by the previous tap.
+        if (!active && rawRatio <= strongContactRatio) {
+            active = true
+            enterFrames = 0
+            exitFrames = 0
+            values.clear()
+            values.addLast(rawRatio)
+            return true
+        }
+
+        if (!active && rawRatio >= clearReleaseRatio) {
+            values.clear()
+            enterFrames = 0
+            return false
         }
 
         values.addLast(rawRatio)
@@ -146,14 +178,12 @@ class PinchRatioFilter(
         val ratio = sorted[sorted.size / 2]
 
         if (!active) {
-            if (ratio <= strongContactRatio) {
-                active = true
-                enterFrames = 0
-            } else if (ratio < enterRatio) {
+            if (ratio < enterRatio) {
                 enterFrames++
                 if (enterFrames >= 2) {
                     active = true
                     enterFrames = 0
+                    exitFrames = 0
                 }
             } else {
                 enterFrames = 0
@@ -165,6 +195,8 @@ class PinchRatioFilter(
                 if (exitFrames >= if (dragging) 3 else 2) {
                     active = false
                     exitFrames = 0
+                    enterFrames = 0
+                    values.clear()
                 }
             } else {
                 exitFrames = 0

@@ -25,6 +25,14 @@ jobs:
         with:
           gradle-version: "8.13"
 
+      - name: Bundle the hand model inside the APK
+        run: |
+          mkdir -p app/src/main/assets
+          curl --fail --location --retry 4 --retry-delay 2 --connect-timeout 20 --max-time 180 \
+            "https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task" \
+            --output app/src/main/assets/gesture_recognizer.task
+          test "$(wc -c < app/src/main/assets/gesture_recognizer.task)" -ge 1000000
+
       - name: Run unit tests
         run: gradle --no-daemon testDebugUnitTest
 
