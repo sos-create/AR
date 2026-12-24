@@ -40,6 +40,8 @@ class ARSpaceActivity : ComponentActivity(), ARTrackingRuntime.Listener {
     private val handler = Handler(Looper.getMainLooper())
     private var captureRunnable: Runnable? = null
     private var panelBitmap: Bitmap? = null
+    private var browserVisible = false
+    private var browserLoaded = false
     private var spatialWindowsListener: ((List<VrSpatialWindow>) -> Unit)? = null
     private var arCoreInstallRequested = false
     private var trackingRequestStarted = false
@@ -56,6 +58,7 @@ class ARSpaceActivity : ComponentActivity(), ARTrackingRuntime.Listener {
         // the parent bounds can stop producing frames on some Android/WebView versions.
         webView = WebView(this).apply {
             setBackgroundColor(Color.WHITE)
+            visibility = View.GONE
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.useWideViewPort = true
@@ -66,7 +69,7 @@ class ARSpaceActivity : ComponentActivity(), ARTrackingRuntime.Listener {
             webChromeClient = WebChromeClient()
             webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView?, url: String?) {
-                    scheduleSnapshot()
+                    if (browserVisible) scheduleSnapshot()
                 }
             }
         }
@@ -110,8 +113,14 @@ class ARSpaceActivity : ComponentActivity(), ARTrackingRuntime.Listener {
             }
         }
         scene.onHomeAction = { action ->
-            if (action.startsWith("app:")) {
-                launchInstalledApp(action.removePrefix("app:"))
+            when {
+                action.startsWith("app:") -> launchInstalledApp(action.removePrefix("app:"))
+                action == "browser" -> openBrowser()
+                action == "settings" -> {
+                    startActivity(Intent(this, MainActivity::class.java))
+                    finish()
+                }
+                action == "exit" -> finish()
             }
         }
         scene.onSpatialWindowTap = { displayId, x, y ->
@@ -127,22 +136,12 @@ class ARSpaceActivity : ComponentActivity(), ARTrackingRuntime.Listener {
             SpatialPanelController.updatePose(displayId, anchorYaw, anchorPitch, scale, headLocked, anchorX, anchorY, anchorZ)
         }
         scene.onSpatialKeyboardText = { displayId, value ->
+            // Type straight into the selected virtual display. This does not depend on
+            // Android showing its on-screen keyboard or on an active IME InputConnection.
             when (value) {
-                "__BACKSPACE__" -> {
-                    if (!VrKeyboardService.sendKeyFromSpatialKeyboard(KeyEvent.KEYCODE_DEL)) {
-                        SpatialPanelController.sendKey(displayId, KeyEvent.KEYCODE_DEL)
-                    }
-                }
-                "__ENTER__" -> {
-                    if (!VrKeyboardService.sendKeyFromSpatialKeyboard(KeyEvent.KEYCODE_ENTER)) {
-                        SpatialPanelController.sendKey(displayId, KeyEvent.KEYCODE_ENTER)
-                    }
-                }
-                else -> {
-                    if (!VrKeyboardService.commitTextFromSpatialKeyboard(value)) {
-                        SpatialPanelController.sendText(displayId, value)
-                    }
-                }
+                "__BACKSPACE__" -> SpatialPanelController.sendKey(displayId, KeyEvent.KEYCODE_DEL)
+                "__ENTER__" -> SpatialPanelController.sendKey(displayId, KeyEvent.KEYCODE_ENTER)
+                else -> SpatialPanelController.sendText(displayId, value)
             }
         }
         spatialWindowsListener = { windows ->
@@ -152,28 +151,24 @@ class ARSpaceActivity : ComponentActivity(), ARTrackingRuntime.Listener {
         scene.setInstalledApps(loadInstalledApps())
         scene.onPanelTap = { x, y -> dispatchWebTap(x, y) }
         scene.onPanelScroll = { verticalDelta ->
-            val scrollPixels = (-verticalDelta * PANEL_HEIGHT * 1.8f).toInt()
-            if (scrollPixels != 0) {
-                webView.evaluateJavascript("window.scrollBy(0, $scrollPixels)", null)
+            if (browserVisible) {
+                val scrollPixels = (-verticalDelta * PANEL_HEIGHT * 1.8f).toInt()
+                if (scrollPixels != 0) {
+                    webView.evaluateJavascript("window.scrollBy(0, $scrollPixels)", null)
+                }
             }
         }
 
         ARTrackingRuntime.addListener(this)
 
         val requestedUrl = intent.getStringExtra(EXTRA_URL).orEmpty().trim()
-        val url = when {
-            requestedUrl.isBlank() -> "https://www.google.com"
-            requestedUrl.startsWith("https://", ignoreCase = true) ||
-                requestedUrl.startsWith("http://", ignoreCase = true) -> requestedUrl
-            else -> "https://" + requestedUrl
-        }
-
-        webView.loadUrl(url)
         val initialPackage = intent.getStringExtra(EXTRA_APP_PACKAGE).orEmpty().takeIf { it.isNotBlank() }
-        webView.post {
-            if (!isFinishing && !isDestroyed) {
-                scheduleSnapshot()
-                initialPackage?.let { launchInstalledApp(it) }
+        scene.post {
+            if (isFinishing || isDestroyed) return@post
+            when {
+                initialPackage != null -> launchInstalledApp(initialPackage)
+                requestedUrl.isNotBlank() -> openBrowser(requestedUrl)
+                else -> scene.invalidate()
             }
         }
     }
@@ -182,7 +177,7 @@ class ARSpaceActivity : ComponentActivity(), ARTrackingRuntime.Listener {
         super.onResume()
         webView.onResume()
         ensureHandTracking()
-        scheduleSnapshot()
+        if (browserVisible) scheduleSnapshot()
     }
 
     override fun onPause() {
@@ -209,6 +204,7 @@ class ARSpaceActivity : ComponentActivity(), ARTrackingRuntime.Listener {
     }
 
     private fun scheduleSnapshot() {
+        if (!browserVisible || isFinishing || isDestroyed) return
         captureRunnable?.let { handler.removeCallbacks(it) }
         val task = object : Runnable {
             override fun run() {
@@ -222,7 +218,7 @@ class ARSpaceActivity : ComponentActivity(), ARTrackingRuntime.Listener {
     }
 
     private fun capturePanel() {
-        if (!::webView.isInitialized || webView.width <= 0 || webView.height <= 0) return
+        if (!browserVisible || !::webView.isInitialized || webView.width <= 0 || webView.height <= 0) return
         try {
             val bitmap = panelBitmap ?: Bitmap.createBitmap(
                 PANEL_WIDTH,
@@ -247,6 +243,37 @@ class ARSpaceActivity : ComponentActivity(), ARTrackingRuntime.Listener {
         }
     }
 
+    private fun openBrowser(requestedUrl: String? = null) {
+        browserVisible = true
+        webView.visibility = View.VISIBLE
+        scene.clearPanelFrame()
+
+        val requested = requestedUrl?.trim().orEmpty()
+        val url = when {
+            requested.isBlank() && browserLoaded -> null
+            requested.isBlank() -> "https://www.google.com"
+            requested.startsWith("https://", ignoreCase = true) ||
+                requested.startsWith("http://", ignoreCase = true) -> requested
+            else -> "https://$requested"
+        }
+        if (url != null) {
+            browserLoaded = true
+            webView.loadUrl(url)
+        }
+        scheduleSnapshot()
+    }
+
+    private fun hideBrowserPanel() {
+        browserVisible = false
+        captureRunnable?.let(handler::removeCallbacks)
+        captureRunnable = null
+        webView.stopLoading()
+        webView.visibility = View.GONE
+        // clearPanelFrame owns and recycles the last rendered bitmap.
+        scene.clearPanelFrame()
+        panelBitmap = null
+    }
+
     private fun loadInstalledApps(): List<VrAppItem> {
         val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         return packageManager.queryIntentActivities(launcherIntent, 0)
@@ -264,6 +291,7 @@ class ARSpaceActivity : ComponentActivity(), ARTrackingRuntime.Listener {
     }
 
     private fun launchInstalledApp(packageName: String) {
+        hideBrowserPanel()
         val app = loadInstalledApps().firstOrNull { it.packageName == packageName }
         val label = app?.label ?: packageName
         SpatialPanelController.openApp(
@@ -279,7 +307,7 @@ class ARSpaceActivity : ComponentActivity(), ARTrackingRuntime.Listener {
     }
 
     private fun dispatchWebTap(x: Float, y: Float) {
-        if (!::webView.isInitialized || webView.width <= 0 || webView.height <= 0) return
+        if (!browserVisible || !::webView.isInitialized || webView.width <= 0 || webView.height <= 0) return
 
         val px = x.coerceIn(0f, 1f) * webView.width
         val py = y.coerceIn(0f, 1f) * webView.height

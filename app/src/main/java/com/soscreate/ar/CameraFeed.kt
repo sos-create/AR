@@ -80,7 +80,7 @@ class CameraFeed(
                 cameraProvider = provider
 
                 val analyzer = ImageAnalysis.Builder()
-                    .setTargetResolution(Size(640, 480))
+                    .setTargetResolution(Size(480, 360))
                     .setTargetRotation(displayRotation())
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .build()
@@ -89,7 +89,7 @@ class CameraFeed(
                     try {
                         if (started && !closed) {
                             val now = SystemClock.elapsedRealtime()
-                            if (now - lastFrameTime >= 33L) {
+                            if (now - lastFrameTime >= 40L) {
                                 val bitmap = image.toBitmap()
                                 if (bitmap != null) {
                                     lastFrameTime = now

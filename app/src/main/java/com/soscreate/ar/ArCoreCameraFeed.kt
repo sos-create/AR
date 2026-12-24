@@ -114,7 +114,7 @@ class ArCoreCameraFeed(
             val candidates = current.getSupportedCameraConfigs(filter)
             val chosen = candidates.minByOrNull { config ->
                 val size = config.imageSize
-                abs(size.width * size.height - 640 * 480)
+                abs(size.width * size.height - 480 * 360)
             }
             if (chosen != null) current.cameraConfig = chosen
 
@@ -156,7 +156,7 @@ class ArCoreCameraFeed(
                     reportStatus("ARCore ищет детали комнаты · держи в кадре текстуры и края объектов")
                 }
 
-                if (nowMs - lastFrameTimeMs >= 33L) {
+                if (nowMs - lastFrameTimeMs >= 40L) {
                     val image = runCatching { frame.acquireCameraImage() }.getOrNull()
                     if (image != null) {
                         val bitmap = image.use { toBitmap(it) }

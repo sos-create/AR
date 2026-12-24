@@ -13,7 +13,7 @@ object HandGestureLogic {
     const val PINCH_EXIT_RATIO = 0.46f
     const val MIN_GESTURE_CONFIDENCE = 0.62f
     /** Move the contact point farther beyond landmark 4 toward the outer end of the thumb pad. */
-    const val THUMB_TIP_EXTENSION = 0.42f
+    const val THUMB_TIP_EXTENSION = 0.08f
 
     fun extendThumbTip(tip: HandPoint, previousJoint: HandPoint?): HandPoint {
         if (previousJoint == null) return tip

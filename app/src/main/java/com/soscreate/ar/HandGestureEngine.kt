@@ -60,6 +60,8 @@ class HandGestureEngine(
 
     private var pinchActive = false
     private val pinchCursorAnchor = PinchCursorAnchor()
+    private val indexCursorFilter = HandCursorFilter()
+    private val thumbCursorFilter = HandCursorFilter()
     private var activeHandSide = ""
     private var lastMediaPipeTimestampMs = 0L
     private val gestureConfidenceFilter = HandGestureConfidence()
@@ -99,9 +101,9 @@ class HandGestureEngine(
                 )
                 .setRunningMode(RunningMode.VIDEO)
                 .setNumHands(2)
-                .setMinHandDetectionConfidence(0.50f)
-                .setMinHandPresenceConfidence(0.50f)
-                .setMinTrackingConfidence(0.50f)
+                .setMinHandDetectionConfidence(0.42f)
+                .setMinHandPresenceConfidence(0.42f)
+                .setMinTrackingConfidence(0.45f)
                 .build()
 
             val created = GestureRecognizer.createFromOptions(appContext, options)
@@ -285,8 +287,15 @@ class HandGestureEngine(
                     ?.firstOrNull()?.categoryName().orEmpty() == activeHandSide
             } ?: bestHandIndex
         } else bestHandIndex
+        val previousHandSide = activeHandSide
         activeHandSide = handedness.getOrNull(originalIndices[activeHandIndex])
             ?.firstOrNull()?.categoryName().orEmpty()
+        if (previousHandSide.isNotBlank() && activeHandSide.isNotBlank() &&
+            previousHandSide != activeHandSide
+        ) {
+            indexCursorFilter.reset()
+            thumbCursorFilter.reset()
+        }
 
         val pointerHandIndex = activeHandIndex
         val pointerHand = hands[pointerHandIndex]
@@ -306,11 +315,15 @@ class HandGestureEngine(
             pinchRatioFilter.reset()
         }
 
+        val cursorTimeMs = capturedAtMs.takeIf { it > 0L } ?: SystemClock.elapsedRealtime()
         val indexTip = pointerHand.getOrNull(8)
-        val indexCursor = mapToVisibleCrop(
+        val rawIndexCursor = mapToVisibleCrop(
             bitmap,
             indexTip?.x() ?: 0.5f,
             indexTip?.y() ?: 0.5f
+        )
+        val indexCursor = indexCursorFilter.update(
+            rawIndexCursor.first, rawIndexCursor.second, cursorTimeMs
         )
         val thumbCursor = pointerHand.getOrNull(4)?.let { tip ->
             val previousJoint = pointerHand.getOrNull(3)
@@ -318,7 +331,8 @@ class HandGestureEngine(
                 tip = HandPoint(tip.x(), tip.y(), tip.z()),
                 previousJoint = previousJoint?.let { HandPoint(it.x(), it.y(), it.z()) }
             )
-            mapToVisibleCrop(bitmap, contactPoint.x, contactPoint.y)
+            val raw = mapToVisibleCrop(bitmap, contactPoint.x, contactPoint.y)
+            thumbCursorFilter.update(raw.first, raw.second, cursorTimeMs)
         }
 
         // Resolve the button transition before choosing coordinates. On the release frame
@@ -464,6 +478,8 @@ class HandGestureEngine(
     private fun publishNoHands() {
         pinchActive = false
         pinchCursorAnchor.reset()
+        indexCursorFilter.reset()
+        thumbCursorFilter.reset()
         activeHandSide = ""
         gestureConfidenceFilter.reset()
         pinchRatioFilter.reset()

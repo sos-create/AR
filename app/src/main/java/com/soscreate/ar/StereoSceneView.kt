@@ -234,23 +234,33 @@ class StereoSceneView(
     }
 
     fun setSpatialWindows(windows: List<VrSpatialWindow>) {
+        val previousIds = spatialWindows.map { it.displayId }.toHashSet()
+        val newlyOpened = windows.firstOrNull { it.displayId !in previousIds }
         spatialWindows = windows
-        val keyboard = spatialKeyboard
-        if (keyboard != null) {
-            val parent = windows.firstOrNull { it.displayId == keyboard.displayId }
-            if (parent == null) {
-                spatialKeyboard = null
-            } else {
-                keyboard.anchorYaw = if (parent.headLocked) yaw else parent.anchorYaw
-                keyboard.anchorPitch = (if (parent.headLocked) pitch else parent.anchorPitch) - KEYBOARD_PITCH_OFFSET
-                keyboard.distance = (parent.distance * 0.90f).coerceIn(0.75f, 6f)
-                keyboard.headLocked = parent.headLocked
-                keyboard.worldAnchored = parent.worldAnchored
-                if (parent.worldAnchored) {
-                    val up = worldUp(parent)
-                    keyboard.anchorX = parent.anchorX - up.x * 0.82f
-                    keyboard.anchorY = parent.anchorY - up.y * 0.82f
-                    keyboard.anchorZ = parent.anchorZ - up.z * 0.82f
+
+        // The custom keybed is part of the spatial scene, not the Android IME window.
+        // Show it as soon as a new virtual app window appears; the K title-bar control
+        // can hide/show it later without depending on Android keyboard callbacks.
+        if (newlyOpened != null) {
+            spatialKeyboard = createSpatialKeyboardState(newlyOpened)
+        } else {
+            val keyboard = spatialKeyboard
+            if (keyboard != null) {
+                val parent = windows.firstOrNull { it.displayId == keyboard.displayId }
+                if (parent == null) {
+                    spatialKeyboard = null
+                } else {
+                    keyboard.anchorYaw = if (parent.headLocked) yaw else parent.anchorYaw
+                    keyboard.anchorPitch = (if (parent.headLocked) pitch else parent.anchorPitch) - KEYBOARD_PITCH_OFFSET
+                    keyboard.distance = (parent.distance * 0.90f).coerceIn(0.75f, 6f)
+                    keyboard.headLocked = parent.headLocked
+                    keyboard.worldAnchored = parent.worldAnchored
+                    if (parent.worldAnchored) {
+                        val up = worldUp(parent)
+                        keyboard.anchorX = parent.anchorX - up.x * 0.82f
+                        keyboard.anchorY = parent.anchorY - up.y * 0.82f
+                        keyboard.anchorZ = parent.anchorZ - up.z * 0.82f
+                    }
                 }
             }
         }
@@ -334,6 +344,16 @@ class StereoSceneView(
             if (previous != null && previous !== bitmap && !previous.isRecycled) {
                 previous.recycle()
             }
+            invalidate()
+        }
+    }
+
+    fun clearPanelFrame() {
+        post {
+            val previous = panelFrame
+            panelFrame = null
+            browserWorldAnchored = false
+            if (previous != null && !previous.isRecycled) previous.recycle()
             invalidate()
         }
     }
@@ -675,7 +695,7 @@ class StereoSceneView(
         anchorYaw = if (window.headLocked) yaw else window.anchorYaw,
         anchorPitch = (if (window.headLocked) pitch else window.anchorPitch) - KEYBOARD_PITCH_OFFSET,
         distance = (window.distance * 0.90f).coerceIn(0.75f, 6f),
-        scale = 0.70f,
+        scale = 0.90f,
         headLocked = window.headLocked,
         worldAnchored = window.worldAnchored,
         anchorX = if (window.worldAnchored) window.anchorX - worldUp(window).x * 0.82f else Float.NaN,
@@ -685,16 +705,15 @@ class StereoSceneView(
 
     /** Show/hide the VR keyboard when Android reports focus in a virtual-display text field. */
     fun setSpatialKeyboardVisible(displayId: Int?, visible: Boolean) {
+        // Android may immediately hide its transparent IME window. That must not hide
+        // the independently rendered spatial keyboard; only its own ×/K controls do that.
+        if (!visible) return
         post {
-            if (visible) {
-                val window = spatialWindows.firstOrNull {
-                    displayId == null || it.displayId == displayId
-                } ?: return@post
-                if (spatialKeyboard?.displayId != window.displayId) {
-                    spatialKeyboard = createSpatialKeyboardState(window)
-                }
-            } else if (displayId == null || spatialKeyboard?.displayId == displayId) {
-                spatialKeyboard = null
+            val window = spatialWindows.firstOrNull {
+                displayId == null || it.displayId == displayId
+            } ?: return@post
+            if (spatialKeyboard?.displayId != window.displayId) {
+                spatialKeyboard = createSpatialKeyboardState(window)
             }
             invalidate()
         }
@@ -1523,7 +1542,7 @@ class StereoSceneView(
         fillPaint.color = Color.rgb(16, 20, 36)
         canvas.drawRoundRect(panel, dp(10f), dp(10f), fillPaint)
 
-        if (sceneKind == SceneKind.HOME && homePage == 1) {
+        if (homePage == 1) {
             drawAppsPanel(canvas, panel)
             return
         }
@@ -1544,7 +1563,7 @@ class StereoSceneView(
             textPaint
         )
 
-        if (sceneKind == SceneKind.HOME) {
+        if (sceneKind == SceneKind.HOME || sceneKind == SceneKind.SPACE) {
             drawActionTile(canvas, panel, 0.04f, 0.38f, 0.48f, 0.64f, "Браузер", "Открыть интернет")
             drawActionTile(canvas, panel, 0.52f, 0.38f, 0.96f, 0.64f, "Приложения", "Выбрать приложение")
             drawActionTile(canvas, panel, 0.04f, 0.68f, 0.48f, 0.94f, "Настройки", "Оптика и фон")
@@ -1839,7 +1858,7 @@ class StereoSceneView(
         keyboardWindow()?.let { keyboard ->
             SpatialWindowRaycaster.hitWorld(keyboard, ray)?.let { distances += it.distance }
         }
-        browserSpatialWindow()?.let { browser ->
+        if (panelFrame != null) browserSpatialWindow()?.let { browser ->
             SpatialWindowRaycaster.hitWorld(browser, ray)?.let { distances += it.distance }
         }
         SpatialWindowRaycaster.nearestWorld(spatialWindows, ray)?.second?.let { distances += it.distance }
@@ -1861,7 +1880,7 @@ class StereoSceneView(
         val worldAim = pointerWorldAim
         val worldRay = pointerWorldRay
         val keyboardHit = if (spatialKeyboard != null) findSpatialKeyboardHit() else null
-        val browserWindow = if (sceneKind == SceneKind.SPACE) browserSpatialWindow() else null
+        val browserWindow = if (sceneKind == SceneKind.SPACE && panelFrame != null) browserSpatialWindow() else null
         val browserHit = if (browserWindow != null && worldRay != null) {
             SpatialWindowRaycaster.hitWorld(browserWindow, worldRay)
         } else null
@@ -2045,7 +2064,7 @@ class StereoSceneView(
             }
         }
 
-        val browserRayHit = if (browserWorldAnchored && pointerWorldRay != null) {
+        val browserRayHit = if (panelFrame != null && browserWorldAnchored && pointerWorldRay != null) {
             val browserWindow = VrSpatialWindow(
                 displayId = KEYBOARD_VIRTUAL_ID + 1, packageName = "browser", title = "Браузер",
                 bitmap = null, anchorYaw = panelAnchorYaw, anchorPitch = panelAnchorPitch,
@@ -2059,7 +2078,7 @@ class StereoSceneView(
             return
         }
 
-        val browserHit = if (browserWorldAnchored) {
+        val browserHit = if (panelFrame != null && browserWorldAnchored) {
             val ray3d = pointerWorldRay
             val browserWindow = browserSpatialWindow()
             if (ray3d != null && browserWindow != null) SpatialWindowRaycaster.hitWorld(browserWindow, ray3d) else null
@@ -2080,7 +2099,7 @@ class StereoSceneView(
                 return
             }
 
-            if (sceneKind == SceneKind.SPACE) {
+            if (sceneKind == SceneKind.SPACE && panelFrame != null) {
                 onPanelTap?.invoke(nx, ny)
             } else {
                 dispatchHomePanelTap(nx, ny)
