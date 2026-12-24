@@ -555,6 +555,7 @@ class HandGestureEngine(
     fun close() {
         closed = true
         pinchButtonController.reset()
+        contactClickController.reset()
         quickMenuHoldDetector.reset()
         runCatching { recognizer?.close() }
         recognizer = null
