@@ -58,6 +58,31 @@ class HandPoseClassifierTest {
     }
 
     @Test
+    fun recognizesMiddleRingTouchAsSingleClick() {
+        val points = handPose(
+            index = FingerPose.EXTENDED,
+            middle = FingerPose.EXTENDED,
+            ring = FingerPose.EXTENDED,
+            little = FingerPose.EXTENDED
+        ).toMutableList()
+        points[16] = points[12]
+        assertEquals("Middle_Ring_Click", HandPoseClassifier.classify(points))
+    }
+
+    @Test
+    fun recognizesMiddleRingTouchAfterHandRotation() {
+        val points = handPose(
+            index = FingerPose.EXTENDED,
+            middle = FingerPose.EXTENDED,
+            ring = FingerPose.EXTENDED,
+            little = FingerPose.EXTENDED
+        ).toMutableList()
+        points[16] = points[12]
+        val rotated = rotate3d(points, 63f, 41f, -37f)
+        assertEquals("Middle_Ring_Click", HandPoseClassifier.classify(rotated, rotated))
+    }
+
+    @Test
     fun recognizesOpenPalmWhenAllFourFingersAreExtended() {
         val points = handPose(
             index = FingerPose.EXTENDED,
@@ -82,7 +107,7 @@ class HandPoseClassifierTest {
     }
 
     @Test
-    fun recognizesPointingClickWhenThumbExtends() {
+    fun recognizesPointingAfterThumbExtensionWhenThumbExtends() {
         val points = handPose(
             index = FingerPose.EXTENDED,
             middle = FingerPose.CURLED,
@@ -90,11 +115,11 @@ class HandPoseClassifierTest {
             little = FingerPose.CURLED
         ).toMutableList()
         setThumbExtended(points)
-        assertEquals("Pointing_Click", HandPoseClassifier.classify(points))
+        assertEquals("Pointing_Up", HandPoseClassifier.classify(points))
     }
 
     @Test
-    fun acceptsNaturallyBentThumbExtensionFromCameraLandmarks() {
+    fun keepsPointingGestureWhenThumbExtendsNaturally() {
         val points = handPose(
             index = FingerPose.EXTENDED,
             middle = FingerPose.CURLED,
@@ -104,7 +129,7 @@ class HandPoseClassifierTest {
         points[2] = HandPoint(0.39f, 0.70f)
         points[3] = HandPoint(0.35f, 0.61f)
         points[4] = HandPoint(0.31f, 0.53f)
-        assertEquals("Pointing_Click", HandPoseClassifier.classify(points))
+        assertEquals("Pointing_Up", HandPoseClassifier.classify(points))
     }
 
     @Test
@@ -122,7 +147,7 @@ class HandPoseClassifierTest {
     }
 
     @Test
-    fun recognizesPointingClickAtManyThreeDimensionalCameraAngles() {
+    fun recognizesPointingAfterThumbExtensionAtManyThreeDimensionalCameraAngles() {
         val points = handPose(
             index = FingerPose.EXTENDED,
             middle = FingerPose.CURLED,
@@ -153,7 +178,7 @@ class HandPoseClassifierTest {
     }
 
     @Test
-    fun recognizesPointingClickWhenThumbExtendsAlongThePalmWidthAxis() {
+    fun recognizesPointingAfterThumbExtensionWhenThumbExtendsAlongThePalmWidthAxis() {
         val points = handPose(
             index = FingerPose.EXTENDED,
             middle = FingerPose.CURLED,
@@ -163,7 +188,7 @@ class HandPoseClassifierTest {
         points[2] = HandPoint(0.39f, 0.70f)
         points[3] = HandPoint(0.29f, 0.695f)
         points[4] = HandPoint(0.19f, 0.69f)
-        assertEquals("Pointing_Click", HandPoseClassifier.classify(points))
+        assertEquals("Pointing_Up", HandPoseClassifier.classify(points))
     }
 
     @Test
@@ -181,7 +206,7 @@ class HandPoseClassifierTest {
     }
 
     @Test
-    fun recognizesPointingClickWhenTheWholeHandIsRotated() {
+    fun recognizesPointingAfterThumbExtensionWhenTheWholeHandIsRotated() {
         val points = handPose(
             index = FingerPose.EXTENDED,
             middle = FingerPose.CURLED,
@@ -192,7 +217,7 @@ class HandPoseClassifierTest {
         val rotated = points.map { point ->
             HandPoint(0.5f - (point.y - 0.5f), 0.5f + (point.x - 0.5f), point.z)
         }
-        assertEquals("Pointing_Click", HandPoseClassifier.classify(rotated, rotated))
+        assertEquals("Pointing_Up", HandPoseClassifier.classify(rotated, rotated))
     }
 
     @Test
