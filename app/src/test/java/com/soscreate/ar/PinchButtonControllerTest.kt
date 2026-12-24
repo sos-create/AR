@@ -51,13 +51,14 @@ class PinchButtonControllerTest {
     }
 
     @Test
-    fun extendedThumbEmitsOneClickAndRequiresFoldingBeforeNextClick() {
-        val controller = ThumbExtensionClickController(releaseFramesRequired = 3)
+    fun extendedThumbEmitsOneClickAfterTwoStableFramesAndRequiresFoldingBeforeNext() {
+        val controller = ThumbExtensionClickController(enterFramesRequired = 2, releaseFramesRequired = 3)
+        assertFalse(controller.update(clickPose = true))
         assertTrue(controller.update(clickPose = true))
         assertFalse(controller.update(clickPose = true))
         assertFalse(controller.update(clickPose = true))
 
-        // One or two noisy frames cannot arm another click.
+        // One or two noisy folded frames do not re-arm the click controller.
         assertFalse(controller.update(clickPose = false))
         assertFalse(controller.update(clickPose = true))
         assertFalse(controller.update(clickPose = false))
@@ -67,6 +68,7 @@ class PinchButtonControllerTest {
         assertFalse(controller.update(clickPose = false))
         assertFalse(controller.update(clickPose = false))
         assertFalse(controller.update(clickPose = false))
+        assertFalse(controller.update(clickPose = true))
         assertTrue(controller.update(clickPose = true))
         assertFalse(controller.update(clickPose = true))
     }
@@ -74,9 +76,10 @@ class PinchButtonControllerTest {
     @Test
     fun losingHandResetsThumbClickController() {
         val controller = ThumbExtensionClickController()
-        assertTrue(controller.update(clickPose = true))
         assertFalse(controller.update(clickPose = true))
+        assertTrue(controller.update(clickPose = true))
         assertFalse(controller.update(clickPose = true, handPresent = false))
+        assertFalse(controller.update(clickPose = true))
         assertTrue(controller.update(clickPose = true))
     }
 }
