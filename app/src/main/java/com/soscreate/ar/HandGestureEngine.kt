@@ -378,9 +378,11 @@ class HandGestureEngine(
         // A clear landmark-level click pose bypasses the slower general gesture vote.
         // The click controller still requires two consecutive frames and three folded
         // frames before another tap can be emitted.
-        val clickCandidate = allowActions &&
-            landmarkPrediction?.name == "Pointing_Click" &&
-            landmarkPrediction.confidence >= 0.48f
+        val clickCandidate = allowActions && (
+            landmarkPrediction?.let {
+                it.name == "Pointing_Click" && it.confidence >= 0.48f
+            } == true
+        )
         val gesture = if (clickCandidate) "Pointing_Click" else stableGesture
         val gestureConfidence = prediction?.confidence ?: 0f
 
