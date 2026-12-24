@@ -48,6 +48,13 @@ class QuickMenuGestureTest {
     }
 
     @Test
+    fun anatomicalLeftHandMapsToMediaPipeRightOnRearCamera() {
+        assertTrue(QuickMenuGesture.isAnatomicalLeftHand("Right", unmirroredBackCamera = true))
+        assertFalse(QuickMenuGesture.isAnatomicalLeftHand("Left", unmirroredBackCamera = true))
+        assertTrue(QuickMenuGesture.isAnatomicalLeftHand("Left", unmirroredBackCamera = false))
+    }
+
+    @Test
     fun openPalmStillTriggersAfterFullThreeDimensionalRotation() {
         val original = openPalmPose()
         val rotations = listOf(
