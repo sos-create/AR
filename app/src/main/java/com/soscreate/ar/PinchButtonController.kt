@@ -3,18 +3,16 @@ package com.soscreate.ar
 /**
  * Index-to-thumb interaction:
  * - one sustained contact starts a drag after holdThresholdMs;
- * - two short contacts in the doubleTapWindowMs emit one CLICK;
+ * - two short contacts emit one CLICK on the second release;
  * - releasing a held contact emits UP.
- *
- * Timing is based on monotonic elapsedRealtime supplied by the caller.
  */
 class PinchButtonController(
     private val holdThresholdMs: Long = 420L,
-    private val doubleTapWindowMs: Long = 420L,
+    private val doubleTapWindowMs: Long = 520L,
     private val minimumTapDurationMs: Long = 25L
 ) {
     enum class Signal { NONE, CLICK, DOWN, UP }
-    private enum class Stage { IDLE, CONTACT, WAIT_SECOND, HELD, INVALID_CONTACT }
+    private enum class Stage { IDLE, FIRST_CONTACT, WAIT_SECOND, SECOND_CONTACT, HELD }
 
     private var stage = Stage.IDLE
     private var contactStartedAt = 0L
@@ -32,55 +30,47 @@ class PinchButtonController(
 
         if (stage == Stage.WAIT_SECOND &&
             nowMs - firstTapReleasedAt > doubleTapWindowMs
-        ) {
-            stage = Stage.IDLE
-        }
+        ) stage = Stage.IDLE
 
         when (stage) {
-            Stage.IDLE -> if (contact) beginContact(nowMs)
+            Stage.IDLE -> if (contact) start(Stage.FIRST_CONTACT, nowMs)
 
-            Stage.CONTACT -> {
-                if (!contact) {
-                    val duration = nowMs - contactStartedAt
-                    if (duration >= minimumTapDurationMs) {
-                        stage = Stage.WAIT_SECOND
-                        firstTapReleasedAt = nowMs
-                    } else {
-                        stage = Stage.IDLE
-                    }
-                } else if (nowMs - contactStartedAt >= holdThresholdMs) {
+            Stage.FIRST_CONTACT -> {
+                if (contact && nowMs - contactStartedAt >= holdThresholdMs) {
                     stage = Stage.HELD
                     return Signal.DOWN
                 }
+                if (!contact) {
+                    if (nowMs - contactStartedAt >= minimumTapDurationMs) {
+                        stage = Stage.WAIT_SECOND
+                        firstTapReleasedAt = nowMs
+                    } else reset()
+                }
             }
 
-            Stage.WAIT_SECOND -> if (contact) beginContact(nowMs)
+            Stage.WAIT_SECOND -> if (contact) start(Stage.SECOND_CONTACT, nowMs)
+
+            Stage.SECOND_CONTACT -> {
+                if (contact && nowMs - contactStartedAt >= holdThresholdMs) {
+                    stage = Stage.HELD
+                    return Signal.DOWN
+                }
+                if (!contact) {
+                    reset()
+                    return Signal.CLICK
+                }
+            }
 
             Stage.HELD -> if (!contact) {
                 reset()
                 return Signal.UP
             }
-
-            Stage.INVALID_CONTACT -> if (!contact) reset()
-        }
-
-        // A second short contact completes the double tap only after release.
-        if (stage == Stage.CONTACT && firstTapReleasedAt > 0L &&
-            nowMs - contactStartedAt >= holdThresholdMs && contact
-        ) {
-            stage = Stage.HELD
-            return Signal.DOWN
-        }
-        if (stage == Stage.WAIT_SECOND && !contact &&
-            nowMs - firstTapReleasedAt > doubleTapWindowMs
-        ) {
-            stage = Stage.IDLE
         }
         return Signal.NONE
     }
 
-    private fun beginContact(nowMs: Long) {
-        stage = Stage.CONTACT
+    private fun start(next: Stage, nowMs: Long) {
+        stage = next
         contactStartedAt = nowMs
     }
 
