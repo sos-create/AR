@@ -171,7 +171,9 @@ class HeadPoseTracker(
     override fun onSensorChanged(event: SensorEvent) {
         if (!pitchTrackingEnabled) return
 
-        if (event.sensor.type == Sensor.TYPE_ROTATION_VECTOR) {
+        if (event.sensor.type == Sensor.TYPE_ROTATION_VECTOR ||
+            event.sensor.type == Sensor.TYPE_GAME_ROTATION_VECTOR
+        ) {
             SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
             val (xAxis, yAxis) = displayAxes()
             SensorManager.remapCoordinateSystem(rotationMatrix, xAxis, yAxis, displayRotationMatrix)
