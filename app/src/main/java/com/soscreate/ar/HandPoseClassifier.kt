@@ -207,13 +207,15 @@ object HandPoseClassifier {
     private const val MIN_BONE_LENGTH = 0.0005f
     private const val EXTENDED_SCORE = 0.62f
     private const val CURLED_SCORE = 0.38f
-    private const val THUMB_EXTENSION_RATIO = 0.40f
-    private const val THUMB_GAP_RATIO = 0.18f
-    private const val THUMB_EXTENDED_SCORE = 0.54f
-    private const val THUMB_EXTENDED_ANGLE_DEGREES = 148f
-    private const val THUMB_CURLED_ANGLE_DEGREES = 132f
-    private const val THUMB_EXTENDED_STRAIGHTNESS = 0.88f
-    private const val THUMB_CURLED_STRAIGHTNESS = 0.74f
+    // Real camera landmarks shorten and bend the thumb slightly as it turns toward
+    // the lens. Tolerant 3D thresholds avoid missed natural extensions.
+    private const val THUMB_EXTENSION_RATIO = 0.30f
+    private const val THUMB_GAP_RATIO = 0.15f
+    private const val THUMB_EXTENDED_SCORE = 0.40f
+    private const val THUMB_EXTENDED_ANGLE_DEGREES = 144f
+    private const val THUMB_CURLED_ANGLE_DEGREES = 126f
+    private const val THUMB_EXTENDED_STRAIGHTNESS = 0.84f
+    private const val THUMB_CURLED_STRAIGHTNESS = 0.70f
     private const val THUMB_UP_MIN_RISE = 0.42f
     private const val THUMB_UP_DIRECTION_RATIO = 0.72f
     private const val V_FINGER_SPREAD_RATIO = 0.24f
