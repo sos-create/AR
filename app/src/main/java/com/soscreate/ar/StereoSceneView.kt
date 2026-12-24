@@ -867,11 +867,13 @@ class StereoSceneView(
             val rect = spatialRect(keyboard, eye, true)
             val px = eye.left + eye.width() * x.coerceIn(0f, 1f)
             val py = eye.top + eye.height() * y.coerceIn(0f, 1f)
-            val nearEdge = keyboardHit.x < KEYBOARD_EDGE_ZONE ||
-                keyboardHit.x > 1f - KEYBOARD_EDGE_ZONE ||
-                keyboardHit.y < KEYBOARD_EDGE_ZONE ||
-                keyboardHit.y > 1f - KEYBOARD_EDGE_ZONE
-            keyboardGrabMode = if (nearEdge) KeyboardGrabMode.RESIZE else KeyboardGrabMode.MOVE
+            // The right-hand zone is always resize; the central/left zone moves the keybed.
+            // This remains available while the keyboard is visible and does not depend on hand roll.
+            keyboardGrabMode = if (keyboardHit.x >= 0.70f) {
+                KeyboardGrabMode.RESIZE
+            } else {
+                KeyboardGrabMode.MOVE
+            }
             state.independentlyPositioned = true
             panelGrabMode = PanelGrabMode.NONE
             grabbedSpatialWindowId = null
@@ -893,15 +895,12 @@ class StereoSceneView(
             panelGrabLastX = x
             panelGrabLastY = y
             panelGrabLastWorldAim = pointerWorldAim
-            when {
-                spatialHit.x >= 0.78f && spatialHit.y >= 0.78f -> {
-                    spatialGrabMode = SpatialGrabMode.RESIZE
-                }
-                else -> {
-                    // Hold a pinch anywhere on an app window to move it. Quick double-pinch
-                    // remains a regular click for interacting with the app.
-                    spatialGrabMode = SpatialGrabMode.MOVE
-                }
+            // Right side = resize, central/left area = move. The rule is based on
+            // normalized window coordinates, not screen orientation or wrist rotation.
+            spatialGrabMode = if (spatialHit.x >= 0.70f) {
+                SpatialGrabMode.RESIZE
+            } else {
+                SpatialGrabMode.MOVE
             }
             panelGrabMode = PanelGrabMode.NONE
             return
@@ -918,9 +917,11 @@ class StereoSceneView(
 
         val localX = (px - panel.left) / panel.width()
         val localY = (py - panel.top) / panel.height()
-        val nearEdge = localX < 0.18f || localX > 0.82f ||
-            localY < 0.18f || localY > 0.82f
-        panelGrabMode = if (nearEdge) PanelGrabMode.RESIZE else PanelGrabMode.MOVE
+        panelGrabMode = if (localX >= 0.70f) {
+            PanelGrabMode.RESIZE
+        } else {
+            PanelGrabMode.MOVE
+        }
         panelGrabLastX = x
         panelGrabLastY = y
         panelGrabStartScale = panelScale
