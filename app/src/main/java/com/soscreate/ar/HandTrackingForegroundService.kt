@@ -20,6 +20,7 @@ class HandTrackingForegroundService : LifecycleService() {
 
     private var tracker: HeadPoseTracker? = null
     private var cameraFeed: CameraFeed? = null
+    private var arCoreFeed: ArCoreCameraFeed? = null
     private var started = false
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -27,9 +28,10 @@ class HandTrackingForegroundService : LifecycleService() {
         if (!started) {
             val rotation = intent?.getIntExtra(EXTRA_DISPLAY_ROTATION, android.view.Surface.ROTATION_0)
                 ?: android.view.Surface.ROTATION_0
+            val useArCore = intent?.getBooleanExtra(EXTRA_USE_ARCORE, false) ?: false
             try {
                 startTrackingForeground()
-                startTracking(rotation)
+                startTracking(rotation, useArCore)
                 started = true
             } catch (error: SecurityException) {
                 ARTrackingRuntime.publishCameraStatus("Android запретил фоновую камеру: ${error.message}")
@@ -73,14 +75,47 @@ class HandTrackingForegroundService : LifecycleService() {
         }
     }
 
-    private fun startTracking(rotation: Int) {
+    private fun startTracking(rotation: Int, useArCore: Boolean) {
+        if (useArCore) {
+            val size = android.util.Size(
+                resources.displayMetrics.widthPixels.coerceAtLeast(1),
+                resources.displayMetrics.heightPixels.coerceAtLeast(1)
+            )
+            arCoreFeed = ArCoreCameraFeed(
+                context = this,
+                onFrame = ARTrackingRuntime::publishFrame,
+                onHandInput = ARTrackingRuntime::publishInput,
+                onWorldPose = ARTrackingRuntime::publishWorldPose,
+                onStatus = ARTrackingRuntime::publishCameraStatus,
+                onGestureStatus = ARTrackingRuntime::publishGestureStatus,
+                onError = { message ->
+                    mainHandler.post {
+                        if (started && arCoreFeed != null) {
+                            ARTrackingRuntime.publishCameraStatus(message + " · включаю резервное 3DoF-отслеживание")
+                            arCoreFeed?.close()
+                            arCoreFeed = null
+                            startSensorCameraTracking(rotation)
+                        }
+                    }
+                },
+                displayRotation = rotation,
+                displaySize = size
+            ).also { it.start() }
+        } else {
+            startSensorCameraTracking(rotation)
+        }
+    }
+
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    private fun startSensorCameraTracking(rotation: Int) {
+        if (cameraFeed != null || tracker != null) return
         val head = HeadPoseTracker(this, { yaw, pitch, roll ->
             ARTrackingRuntime.publishPose(yaw, pitch, roll)
         }, displayRotationOverride = rotation)
         tracker = head
         ARTrackingRuntime.setRecenterAction { head.recenter() }
         head.start()
-
         cameraFeed = CameraFeed(
             context = this,
             lifecycleOwner = this,
@@ -94,6 +129,8 @@ class HandTrackingForegroundService : LifecycleService() {
     }
 
     override fun onDestroy() {
+        arCoreFeed?.close()
+        arCoreFeed = null
         cameraFeed?.close()
         cameraFeed = null
         tracker?.stop()
@@ -110,6 +147,7 @@ class HandTrackingForegroundService : LifecycleService() {
 
     companion object {
         const val EXTRA_DISPLAY_ROTATION = "ar_tracking_display_rotation"
+        const val EXTRA_USE_ARCORE = "ar_tracking_use_arcore"
         private const val CHANNEL_ID = "ar_tracking_camera"
         private const val NOTIFICATION_ID = 4211
     }

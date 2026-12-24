@@ -14,6 +14,7 @@ object ARTrackingRuntime {
         fun onTrackingFrame(bitmap: android.graphics.Bitmap)
         fun onTrackingInput(input: HandInput)
         fun onTrackingPose(yaw: Float, pitch: Float, roll: Float)
+        fun onTrackingWorldPose(pose: WorldCameraPose) {}
         fun onTrackingCameraStatus(status: String)
         fun onTrackingGestureStatus(status: String)
     }
@@ -22,6 +23,7 @@ object ARTrackingRuntime {
     private val listeners = CopyOnWriteArrayList<Listener>()
 
     @Volatile private var lastPose = WorldAim(0f, 0f)
+    @Volatile private var lastWorldPose: WorldCameraPose? = null
     @Volatile private var recenterRequest: (() -> Unit)? = null
 
     fun addListener(listener: Listener) {
@@ -38,6 +40,19 @@ object ARTrackingRuntime {
     }
 
     fun currentPose(): WorldAim = lastPose
+
+    fun currentWorldPose(): WorldCameraPose? = lastWorldPose
+
+    fun publishWorldPose(pose: WorldCameraPose) {
+        lastWorldPose = pose
+        lastPose = pose.toAim()
+        main.post {
+            listeners.forEach {
+                it.onTrackingPose(pose.yaw, pose.pitch, pose.roll)
+                it.onTrackingWorldPose(pose)
+            }
+        }
+    }
 
     fun publishFrame(bitmap: android.graphics.Bitmap) {
         main.post {
@@ -70,13 +85,15 @@ object ARTrackingRuntime {
         main.post { recenterRequest?.invoke() }
     }
 
-    fun start(context: Context, displayRotation: Int) {
+    fun start(context: Context, displayRotation: Int, useArCore: Boolean = false) {
         val intent = Intent(context, HandTrackingForegroundService::class.java)
             .putExtra(HandTrackingForegroundService.EXTRA_DISPLAY_ROTATION, displayRotation)
+            .putExtra(HandTrackingForegroundService.EXTRA_USE_ARCORE, useArCore)
         ContextCompat.startForegroundService(context, intent)
     }
 
     fun stop(context: Context) {
+        lastWorldPose = null
         context.stopService(Intent(context, HandTrackingForegroundService::class.java))
     }
 }

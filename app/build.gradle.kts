@@ -11,8 +11,8 @@ android {
         applicationId = "com.soscreate.ar"
         minSdk = 26
         targetSdk = 36
-        versionCode = 18
-        versionName = "1.7.0"
+        versionCode = 19
+        versionName = "1.8.0"
     }
 
     buildTypes {
@@ -63,6 +63,7 @@ dependencies {
     implementation("androidx.camera:camera-camera2:1.6.2")
     implementation("androidx.camera:camera-lifecycle:1.6.2")
     implementation("com.google.mediapipe:tasks-vision:1.1.1")
+    implementation("com.google.ar:core:1.57.0")
 
     testImplementation("junit:junit:4.13.2")
 }

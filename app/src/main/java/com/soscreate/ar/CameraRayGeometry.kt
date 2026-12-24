@@ -39,6 +39,33 @@ object CameraRayGeometry {
         )
     }
 
+    fun toWorldRay(
+        cropX: Float,
+        cropY: Float,
+        cameraPose: WorldCameraPose,
+        yawOffset: Float = 0f,
+        pitchOffset: Float = 0f
+    ): WorldRay {
+        val localYaw = degrees(
+            atan(tan(radians((cropX.coerceIn(0f, 1f) - 0.5f) * CROPPED_HORIZONTAL_FOV_DEGREES)))
+        ) + yawOffset.coerceIn(-12f, 12f)
+        val localPitch = degrees(
+            atan(tan(radians((0.5f - cropY.coerceIn(0f, 1f)) * CROPPED_VERTICAL_FOV_DEGREES)))
+        ) + pitchOffset.coerceIn(-12f, 12f)
+        val yawRadians = radians(localYaw)
+        val pitchRadians = radians(localPitch)
+        val cp = kotlin.math.cos(pitchRadians)
+        val worldDirection = cameraPose.rotate(
+            sin(yawRadians) * cp,
+            sin(pitchRadians),
+            -cos(yawRadians) * cp
+        )
+        return WorldRay(
+            cameraPose.x, cameraPose.y, cameraPose.z,
+            worldDirection.x, worldDirection.y, worldDirection.z
+        )
+    }
+
     fun direction(aim: WorldAim): HandPoint {
         val yaw = radians(aim.yaw)
         val pitch = radians(aim.pitch)

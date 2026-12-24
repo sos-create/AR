@@ -41,6 +41,8 @@ class ARSpaceActivity : ComponentActivity(), ARTrackingRuntime.Listener {
     private var captureRunnable: Runnable? = null
     private var panelBitmap: Bitmap? = null
     private var spatialWindowsListener: ((List<VrSpatialWindow>) -> Unit)? = null
+    private var arCoreInstallRequested = false
+    private var trackingRequestStarted = false
 
     @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -99,7 +101,14 @@ class ARSpaceActivity : ComponentActivity(), ARTrackingRuntime.Listener {
 
         scene.onExit = { finish() }
         scene.onClosePanel = { finish() }
-        scene.onRecenter = { scene.prepareForHeadRecenter(); ARTrackingRuntime.recenter() }
+        scene.onRecenter = {
+            if (scene.currentWorldCameraPose() == null) {
+                scene.prepareForHeadRecenter()
+                ARTrackingRuntime.recenter()
+            } else {
+                scene.setCameraStatus("Мировая привязка активна · направление комнаты не сбрасывалось")
+            }
+        }
         scene.onHomeAction = { action ->
             if (action.startsWith("app:")) {
                 launchInstalledApp(action.removePrefix("app:"))
@@ -262,7 +271,8 @@ class ARSpaceActivity : ComponentActivity(), ARTrackingRuntime.Listener {
             packageName = packageName,
             title = label,
             headYaw = scene.currentHeadYaw(),
-            headPitch = scene.currentHeadPitch()
+            headPitch = scene.currentHeadPitch(),
+            cameraPose = scene.currentWorldCameraPose()
         ) { status ->
             scene.setCameraStatus(status)
         }
@@ -287,6 +297,7 @@ class ARSpaceActivity : ComponentActivity(), ARTrackingRuntime.Listener {
 
     @Suppress("DEPRECATION")
     private fun ensureHandTracking() {
+        if (trackingRequestStarted) return
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.CAMERA), CAMERA_PERMISSION_REQUEST)
             return
@@ -297,7 +308,32 @@ class ARSpaceActivity : ComponentActivity(), ARTrackingRuntime.Listener {
             (getSystemService(android.content.Context.WINDOW_SERVICE) as android.view.WindowManager)
                 .defaultDisplay.rotation
         }
-        runCatching { ARTrackingRuntime.start(this, rotation) }
+        val availability = runCatching { com.google.ar.core.ArCoreApk.getInstance().checkAvailability(this) }
+            .getOrNull()
+        if (availability?.isTransient == true) {
+            handler.postDelayed({ ensureHandTracking() }, 650L)
+            return
+        }
+        if (availability?.isSupported == true) {
+            try {
+                val installStatus = com.google.ar.core.ArCoreApk.getInstance()
+                    .requestInstall(this, !arCoreInstallRequested)
+                if (installStatus == com.google.ar.core.ArCoreApk.InstallStatus.INSTALL_REQUESTED) {
+                    arCoreInstallRequested = true
+                    scene.setCameraStatus("Android предлагает установить системный AR-компонент. После возврата AR Headset продолжит запуск автоматически.")
+                    return
+                }
+                trackingRequestStarted = true
+                ARTrackingRuntime.start(this, rotation, useArCore = true)
+                return
+            } catch (error: Throwable) {
+                scene.setCameraStatus("ARCore недоступен: ${error.message ?: "ошибка"} · использую 3DoF")
+            }
+        } else {
+            scene.setCameraStatus("На этом устройстве ARCore недоступен · экран будет закреплён по ориентации 3DoF, без компенсации перемещения")
+        }
+        trackingRequestStarted = true
+        runCatching { ARTrackingRuntime.start(this, rotation, useArCore = false) }
             .onFailure { scene.setCameraStatus("Не удалось запустить службу отслеживания: ${it.message}") }
     }
 
@@ -312,6 +348,10 @@ class ARSpaceActivity : ComponentActivity(), ARTrackingRuntime.Listener {
 
     override fun onTrackingPose(yaw: Float, pitch: Float, roll: Float) {
         if (::scene.isInitialized && !isDestroyed) scene.setHeadPose(yaw, pitch, roll)
+    }
+
+    override fun onTrackingWorldPose(pose: WorldCameraPose) {
+        if (::scene.isInitialized && !isDestroyed) scene.setWorldCameraPose(pose)
     }
 
     override fun onTrackingCameraStatus(status: String) {

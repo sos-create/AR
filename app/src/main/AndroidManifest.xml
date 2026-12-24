@@ -8,6 +8,7 @@
 
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <uses-feature android:name="android.hardware.sensor.gyroscope" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.ar" android:required="false" />
 
     <queries>
         <intent>
@@ -24,6 +25,8 @@
         android:supportsRtl="true"
         android:theme="@style/AppTheme"
         android:usesCleartextTraffic="false">
+
+        <meta-data android:name="com.google.ar.core" android:value="optional" />
 
         <provider
             android:name=".VrBridgeProvider"

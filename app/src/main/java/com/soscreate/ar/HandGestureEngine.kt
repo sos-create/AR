@@ -31,14 +31,16 @@ data class HandInput(
     val worldYaw: Float? = null,
     val worldPitch: Float? = null,
     val capturedAtMs: Long = 0L,
-    val handSide: String = ""
+    val handSide: String = "",
+    val worldRay: WorldRay? = null
 )
 
 class HandGestureEngine(
     context: Context,
     private val onInput: (HandInput) -> Unit,
     private val onStatus: (String) -> Unit,
-    private val headPoseAt: (Long) -> WorldAim? = { null }
+    private val headPoseAt: (Long) -> WorldAim? = { null },
+    private val worldPoseAt: (Long) -> WorldCameraPose? = { null }
 ) {
     companion object {
         private const val MIN_MODEL_BYTES = 1_000_000L
@@ -366,7 +368,15 @@ class HandGestureEngine(
             ""
         }
         val gestureConfidence = prediction?.confidence ?: 0f
-        val worldAim = headPoseAt(capturedAtMs)?.let { headPose ->
+        val cameraPose = worldPoseAt(capturedAtMs)
+        val worldRay = cameraPose?.let { pose ->
+            CameraRayGeometry.toWorldRay(
+                cursorX, cursorY, pose,
+                ARSettings.aimYawOffset(appContext),
+                ARSettings.aimPitchOffset(appContext)
+            )
+        }
+        val worldAim = worldRay?.toAim() ?: headPoseAt(capturedAtMs)?.let { headPose ->
             CameraRayGeometry.toWorldAim(
                 cursorX, cursorY, headPose.yaw, headPose.pitch,
                 ARSettings.aimYawOffset(appContext),
@@ -445,7 +455,8 @@ class HandGestureEngine(
                 worldYaw = worldAim?.yaw,
                 worldPitch = worldAim?.pitch,
                 capturedAtMs = capturedAtMs,
-                handSide = activeHandSide
+                handSide = activeHandSide,
+                worldRay = worldRay
             )
         )
     }
