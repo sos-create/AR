@@ -255,7 +255,7 @@ class MainActivity : ComponentActivity() {
             setPadding(dp(18), dp(8), dp(18), dp(4))
         }
         val help = TextView(this).apply {
-            text = "На телефоне открой: Для разработчиков → Беспроводная отладка → Сопряжение устройства с кодом. Введи IP, порт сопряжения и шестизначный код из этого окна. Порт подключения возьми с главного экрана «Беспроводная отладка»."
+            text = "Важно: Android уничтожает одноразовый код сопряжения, если закрыть системное окно. Сначала включи режим разделённого экрана: оставь «Настройки» и AR Headset рядом. В настройках открой «Беспроводная отладка» → «Сопряжение устройства с кодом». Не закрывая это окно, введи его IP, порт и шестизначный код здесь. Порт подключения возьми с основного экрана «Беспроводная отладка»."
             textSize = 13f
             setTextColor(Color.rgb(190, 197, 218))
             setPadding(0, 0, 0, dp(12))
@@ -284,9 +284,13 @@ class MainActivity : ComponentActivity() {
         }
         val connectPort = field("Порт беспроводной отладки", "", numeric = true)
 
+        val scroll = ScrollView(this).apply {
+            isFillViewport = false
+            addView(panel)
+        }
         AlertDialog.Builder(this)
             .setTitle("Встроенный системный мост AR")
-            .setView(panel)
+            .setView(scroll)
             .setPositiveButton("Сопрячь и подключить") { _, _ ->
                 val settings = VrBridgeManager.PairingSettings(
                     host = host.text.toString().trim(),
