@@ -48,24 +48,11 @@ object HandPoseClassifier {
             thumbStraightness >= THUMB_EXTENDED_SCORE
         val thumbOpenGap = thumbGap >= THUMB_GAP_RATIO
 
-        // Preserve the existing horizontal-thumb quick-menu pose in the palm's own
-        // coordinate frame. The dot product is rotation-invariant in 3D.
-        val thumbDx = worldPoints[4].x - worldPoints[2].x
-        val thumbDy = worldPoints[4].y - worldPoints[2].y
-        val thumbDz = worldPoints[4].z - worldPoints[2].z
-        val palmDx = worldPoints[17].x - worldPoints[5].x
-        val palmDy = worldPoints[17].y - worldPoints[5].y
-        val palmDz = worldPoints[17].z - worldPoints[5].z
-        val thumbLength = distance(worldPoints[2], worldPoints[4]).coerceAtLeast(0.0001f)
-        val thumbPalmParallel = abs(
-            (thumbDx * palmDx + thumbDy * palmDy + thumbDz * palmDz) /
-                (thumbLength * palmWidth)
-        )
-        val thumbIsQuickMenuStyle = thumbPalmParallel >= QUICK_MENU_THUMB_PARALLEL
-
+        // Thumb direction is deliberately unrestricted: the click pose is evaluated from
+        // the thumb's own 3D joint straightness and relative length, not its compass direction.
         if (index >= EXTENDED_SCORE && middle <= CURLED_SCORE &&
             ring <= CURLED_SCORE && little <= CURLED_SCORE &&
-            thumbExtended && !thumbIsQuickMenuStyle
+            thumbExtended
         ) {
             val margin = minOf(
                 index - EXTENDED_SCORE,
@@ -230,5 +217,4 @@ object HandPoseClassifier {
     private const val THUMB_UP_MIN_RISE = 0.42f
     private const val THUMB_UP_DIRECTION_RATIO = 0.72f
     private const val V_FINGER_SPREAD_RATIO = 0.24f
-    private const val QUICK_MENU_THUMB_PARALLEL = 0.62f
 }
