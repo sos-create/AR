@@ -46,6 +46,28 @@ class SpatialWindowGeometryTest {
     }
 
     @Test
+    fun enlargedLowerKeyboardStaysFullyVisibleInsideTheLens() {
+        val keyboard = SpatialWindowGeometry.project(
+            eyeLeft = 0f,
+            eyeTop = 0f,
+            eyeWidth = 500f,
+            eyeHeight = 500f,
+            headYaw = 0f,
+            headPitch = 0f,
+            anchorYaw = 0f,
+            anchorPitch = -18f,
+            distance = 2.35f,
+            scale = 1.18f,
+            headLocked = false,
+            leftEye = true
+        )
+        assertTrue(keyboard.width > 350f)
+        assertTrue(keyboard.top > 0f)
+        assertTrue(keyboard.bottom < 500f)
+        assertTrue(keyboard.centerY > 250f)
+    }
+
+    @Test
     fun curvedMeshKeepsVerticesOrderedAndBowsEdgesSlightly() {
         val rect = SpatialWindowRect(100f, 50f, 500f, 275f)
         val mesh = SpatialWindowGeometry.curvedMesh(rect, 0.34f, 20)
