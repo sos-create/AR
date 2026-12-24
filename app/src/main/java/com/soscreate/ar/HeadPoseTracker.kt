@@ -180,11 +180,21 @@ class HeadPoseTracker(
             (dt / (SMOOTHING_SECONDS + dt)).coerceIn(0.04f, 0.42f)
         }
 
-        filteredYaw = normalizeAngle(
-            filteredYaw + shortestAngle(targetYaw - filteredYaw) * alpha
+        // Suppress sensor micro-jitter and cap impossible one-frame jumps before
+        // applying the time-based low-pass. This keeps world-anchored panels steady
+        // when the phone/headset is resting or being tilted only slightly.
+        val yawDelta = HeadPoseStability.stabilizeDelta(
+            shortestAngle(targetYaw - filteredYaw), dt
         )
-        filteredPitch += (targetPitch - filteredPitch) * alpha
-        filteredRoll += shortestAngle(targetRoll - filteredRoll) * alpha
+        val pitchDelta = HeadPoseStability.stabilizeDelta(
+            targetPitch - filteredPitch, dt
+        )
+        val rollDelta = HeadPoseStability.stabilizeDelta(
+            shortestAngle(targetRoll - filteredRoll), dt
+        )
+        filteredYaw = normalizeAngle(filteredYaw + yawDelta * alpha)
+        filteredPitch += pitchDelta * alpha
+        filteredRoll = normalizeAngle(filteredRoll + rollDelta * alpha)
         publishPose(timestamp)
     }
 
