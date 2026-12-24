@@ -229,14 +229,14 @@ class PinchRatioFilter(
 
 
 /**
- * Emits one click on entry into the pointing + extended-thumb pose. A few stable folded-thumb
- * frames are required before another click is armed, preventing repeats from landmark jitter.
+ * A tap is emitted only on the folded-to-extended thumb transition while the index finger points.
+ * The controller starts disarmed: seeing an already-extended thumb on camera start is not a tap.
  */
 class ThumbExtensionClickController(
     private val enterFramesRequired: Int = 2,
     private val releaseFramesRequired: Int = 3
 ) {
-    private var armed = true
+    private var armed = false
     private var clickFrames = 0
     private var releaseFrames = 0
 
@@ -245,36 +245,45 @@ class ThumbExtensionClickController(
         require(releaseFramesRequired >= 1)
     }
 
-    fun update(clickPose: Boolean, handPresent: Boolean = true): Boolean {
+    fun update(
+        clickPose: Boolean,
+        foldedPose: Boolean = false,
+        handPresent: Boolean = true
+    ): Boolean {
         if (!handPresent) {
             reset()
             return false
         }
-        if (clickPose) {
-            releaseFrames = 0
-            if (!armed) return false
-            clickFrames++
-            if (clickFrames >= enterFramesRequired) {
-                armed = false
-                clickFrames = 0
-                return true
+
+        if (foldedPose) {
+            clickFrames = 0
+            if (!armed) {
+                releaseFrames++
+                if (releaseFrames >= releaseFramesRequired) {
+                    armed = true
+                    releaseFrames = 0
+                }
             }
             return false
         }
 
-        clickFrames = 0
-        if (!armed) {
-            releaseFrames++
-            if (releaseFrames >= releaseFramesRequired) {
-                armed = true
-                releaseFrames = 0
-            }
+        releaseFrames = 0
+        if (!clickPose || !armed) {
+            clickFrames = 0
+            return false
+        }
+
+        clickFrames++
+        if (clickFrames >= enterFramesRequired) {
+            armed = false
+            clickFrames = 0
+            return true
         }
         return false
     }
 
     fun reset() {
-        armed = true
+        armed = false
         clickFrames = 0
         releaseFrames = 0
     }
