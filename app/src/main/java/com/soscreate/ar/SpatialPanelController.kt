@@ -258,7 +258,7 @@ object SpatialPanelController {
         anchorX: Float = Float.NaN, anchorY: Float = Float.NaN, anchorZ: Float = Float.NaN) {
         val runtime = synchronized(panels) { panels[displayId] } ?: return
         runtime.window.anchorYaw = yaw
-        runtime.window.anchorPitch = pitch
+        runtime.window.anchorPitch = SpatialAnchorLogic.clampAnchorPitch(pitch)
         runtime.window.scale = scale.coerceIn(0.55f, 1.6f)
         runtime.window.headLocked = headLocked
         if (anchorX.isFinite() && anchorY.isFinite() && anchorZ.isFinite()) {
@@ -274,7 +274,7 @@ object SpatialPanelController {
         }
         context?.getSharedPreferences("spatial_window_poses", Context.MODE_PRIVATE)
             ?.edit()
-            ?.putString("pose_${runtime.window.packageName}", "$yaw,$pitch,${runtime.window.scale},$headLocked")
+            ?.putString("pose_${runtime.window.packageName}", "$yaw,${runtime.window.anchorPitch},${runtime.window.scale},$headLocked")
             ?.apply()
         publish()
     }
