@@ -347,9 +347,10 @@ class HandGestureEngine(
         val imageHandPoints = pointerHand.map { point ->
             HandPoint(point.x(), point.y(), point.z())
         }
-        val pinchDistanceRatio = HandGestureLogic.pinchRatio(
-            pointerWorldHand.ifEmpty { imageHandPoints }
-        )
+        // Prefer MediaPipe's 3D world coordinates (wrist rotation independent), but
+        // fall back to image landmarks if this frame's world palm geometry is degenerate.
+        val pinchDistanceRatio = HandGestureLogic.pinchRatio(pointerWorldHand)
+            ?: HandGestureLogic.pinchRatio(imageHandPoints)
 
         pinchActive = if (allowActions) {
             pinchRatioFilter.update(pinchDistanceRatio, pinchButtonController.isHeld)
@@ -400,9 +401,8 @@ class HandGestureEngine(
         }.orEmpty()
 
         val landmarkPrediction = HandPoseClassifier.classifyWithConfidence(
-            pointerWorldHand.ifEmpty { imageHandPoints },
-            imageHandPoints
-        )
+            pointerWorldHand, imageHandPoints
+        ) ?: HandPoseClassifier.classifyWithConfidence(imageHandPoints, imageHandPoints)
         val mediaPipePrediction = mediaPipeGesture.takeIf { it.isNotBlank() }
             ?.let { GesturePrediction(it, categoryScore.coerceIn(0f, 1f)) }
         val prediction = when {
