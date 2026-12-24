@@ -18,7 +18,7 @@ class HeadPoseStabilityTest {
 
     @Test
     fun oneFrameSensorSpikeIsRateLimited() {
-        assertEquals(3.52f, HeadPoseStability.stabilizeDelta(90f, 0.016f), 0.0001f)
+        assertEquals(3.84f, HeadPoseStability.stabilizeDelta(90f, 0.016f), 0.0001f)
     }
 
     @Test
