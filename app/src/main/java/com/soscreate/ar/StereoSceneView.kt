@@ -554,14 +554,11 @@ class StereoSceneView(
             lastSpread = null
         }
 
-        if (sceneKind == SceneKind.SPACE &&
-            input.gesture == "Closed_Fist" &&
-            lastGesture == "Closed_Fist"
-        ) {
-            val verticalDelta = input.y - lastHandY
-            if (kotlin.math.abs(verticalDelta) > 0.002f) {
-                dispatchPanelScroll(input.x, input.y, verticalDelta)
-            }
+        // Browser scrolling is driven only by the separately detected anatomical left fist.
+        // It does not depend on where the right-hand pointer is aimed; opening the palm or
+        // losing the left hand sends zero from HandGestureEngine and stops the scroll.
+        if (sceneKind == SceneKind.SPACE && input.leftFistScrollDelta != 0f) {
+            onPanelScroll?.invoke(input.leftFistScrollDelta)
         }
 
         when (input.buttonSignal) {
