@@ -116,10 +116,16 @@ object SpatialWindowGeometry {
     }
 
     /** Mesh vertices for a gently bowed screen. Android drawBitmapMesh expects row-major x/y pairs. */
-    fun curvedMesh(rect: SpatialWindowRect, curvatureRadians: Float, columns: Int = 20): FloatArray {
+    fun curvedMesh(
+        rect: SpatialWindowRect,
+        curvatureRadians: Float,
+        columns: Int = 20,
+        reuse: FloatArray? = null
+    ): FloatArray {
         val safeColumns = columns.coerceAtLeast(2)
         val curve = curvatureRadians.coerceIn(0f, 0.75f)
-        val result = FloatArray((safeColumns + 1) * 2 * 2)
+        val requiredSize = (safeColumns + 1) * 2 * 2
+        val result = reuse?.takeIf { it.size == requiredSize } ?: FloatArray(requiredSize)
         var offset = 0
         for (row in 0..1) {
             for (column in 0..safeColumns) {
