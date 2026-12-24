@@ -113,23 +113,39 @@ class HandGestureLogicTest {
     }
 
     @Test
-    fun thumbExtensionClickRequiresTwoFramesAndDoesNotRepeatWhileHeld() {
-        val controller = ThumbExtensionClickController(enterFramesRequired = 2)
-        assertFalse(controller.update(true))
-        assertTrue(controller.update(true))
-        repeat(5) { assertFalse(controller.update(true)) }
+    fun thumbExtensionClickRequiresFoldedPoseThenTwoExtensionFrames() {
+        val controller = ThumbExtensionClickController(enterFramesRequired = 2, releaseFramesRequired = 3)
+        repeat(5) { assertFalse(controller.update(clickPose = true)) }
+        repeat(2) { assertFalse(controller.update(clickPose = false, foldedPose = true)) }
+        assertFalse(controller.update(clickPose = true))
+        assertTrue(controller.update(clickPose = true))
+        repeat(5) { assertFalse(controller.update(clickPose = true)) }
     }
 
     @Test
-    fun thumbExtensionClickRearmsAfterThreeFoldedFrames() {
+    fun bendingThumbAfterClickDoesNotClickAndThreeFoldedFramesRearmIt() {
         val controller = ThumbExtensionClickController(enterFramesRequired = 2, releaseFramesRequired = 3)
-        assertFalse(controller.update(true))
-        assertTrue(controller.update(true))
-        repeat(2) { assertFalse(controller.update(false)) }
-        assertFalse(controller.update(true))
-        repeat(3) { assertFalse(controller.update(false)) }
-        assertFalse(controller.update(true))
-        assertTrue(controller.update(true))
+        repeat(3) { assertFalse(controller.update(clickPose = false, foldedPose = true)) }
+        assertFalse(controller.update(clickPose = true))
+        assertTrue(controller.update(clickPose = true))
+
+        // Folding the thumb is only the release/re-arm movement, never another click.
+        repeat(2) { assertFalse(controller.update(clickPose = false, foldedPose = true)) }
+        assertFalse(controller.update(clickPose = true))
+        assertFalse(controller.update(clickPose = false, foldedPose = true))
+        assertFalse(controller.update(clickPose = true))
+        assertTrue(controller.update(clickPose = true))
+    }
+
+    @Test
+    fun losingHandDisarmsClickUntilFoldedPoseIsSeenAgain() {
+        val controller = ThumbExtensionClickController(enterFramesRequired = 1, releaseFramesRequired = 2)
+        assertFalse(controller.update(clickPose = false, foldedPose = true))
+        assertFalse(controller.update(clickPose = false, foldedPose = true))
+        assertFalse(controller.update(clickPose = true, handPresent = false))
+        assertFalse(controller.update(clickPose = true))
+        assertFalse(controller.update(clickPose = false, foldedPose = true))
+        assertTrue(controller.update(clickPose = true))
     }
 
     @Test
