@@ -27,6 +27,9 @@ object ARTrackingRuntime {
     // thread is busy instead of queuing an unbounded stream of stale bitmaps.
     private val pendingFrame = AtomicReference<android.graphics.Bitmap?>(null)
     private val frameDispatchScheduled = AtomicBoolean(false)
+    private data class PoseUpdate(val yaw: Float, val pitch: Float, val roll: Float)
+    private val pendingPose = AtomicReference<PoseUpdate?>(null)
+    private val poseDispatchScheduled = AtomicBoolean(false)
 
     @Volatile private var lastPose = WorldAim(0f, 0f)
     @Volatile private var lastWorldPose: WorldCameraPose? = null
@@ -45,7 +48,24 @@ object ARTrackingRuntime {
     fun publishPose(yaw: Float, pitch: Float, roll: Float) {
         lastWorldPose = null
         lastPose = WorldAim(yaw, pitch)
-        main.post { listeners.forEach { it.onTrackingPose(yaw, pitch, roll) } }
+        pendingPose.set(PoseUpdate(yaw, pitch, roll))
+        dispatchLatestPose()
+    }
+
+    private fun dispatchLatestPose() {
+        if (!poseDispatchScheduled.compareAndSet(false, true)) return
+        val posted = main.post {
+            val pose = pendingPose.getAndSet(null)
+            if (pose != null) {
+                listeners.forEach { it.onTrackingPose(pose.yaw, pose.pitch, pose.roll) }
+            }
+            poseDispatchScheduled.set(false)
+            if (pendingPose.get() != null) dispatchLatestPose()
+        }
+        if (!posted) {
+            poseDispatchScheduled.set(false)
+            pendingPose.set(null)
+        }
     }
 
     fun currentPose(): WorldAim = lastPose
