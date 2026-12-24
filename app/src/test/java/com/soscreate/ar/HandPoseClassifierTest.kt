@@ -94,6 +94,20 @@ class HandPoseClassifierTest {
     }
 
     @Test
+    fun acceptsNaturallyBentThumbExtensionFromCameraLandmarks() {
+        val points = handPose(
+            index = FingerPose.EXTENDED,
+            middle = FingerPose.CURLED,
+            ring = FingerPose.CURLED,
+            little = FingerPose.CURLED
+        ).toMutableList()
+        points[2] = HandPoint(0.39f, 0.70f)
+        points[3] = HandPoint(0.35f, 0.61f)
+        points[4] = HandPoint(0.31f, 0.53f)
+        assertEquals("Pointing_Click", HandPoseClassifier.classify(points))
+    }
+
+    @Test
     fun recognizesPointingClickAtManyThreeDimensionalCameraAngles() {
         val points = handPose(
             index = FingerPose.EXTENDED,
