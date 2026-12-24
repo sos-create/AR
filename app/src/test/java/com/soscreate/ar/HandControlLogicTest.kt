@@ -23,10 +23,10 @@ class HandControlLogicTest {
         assertEquals(PinchButtonController.Signal.NONE, controller.update(true, true, 0L))
         assertEquals(PinchButtonController.Signal.NONE, controller.update(false, true, 80L))
         assertEquals(PinchButtonController.Signal.NONE, controller.update(true, true, 100L))
-        assertEquals(PinchButtonController.Signal.NONE, controller.update(true, true, 519L))
-        assertEquals(PinchButtonController.Signal.DOWN, controller.update(true, true, 520L))
+        assertEquals(PinchButtonController.Signal.NONE, controller.update(true, true, 799L))
+        assertEquals(PinchButtonController.Signal.DOWN, controller.update(true, true, 800L))
         assertTrue(controller.isHeld)
-        assertEquals(PinchButtonController.Signal.UP, controller.update(false, true, 560L))
+        assertEquals(PinchButtonController.Signal.UP, controller.update(false, true, 840L))
         assertFalse(controller.isHeld)
     }
 
@@ -52,8 +52,8 @@ class HandControlLogicTest {
     fun aSingleLongContactStartsDragInsteadOfArmingClick() {
         val controller = PinchButtonController()
         assertEquals(PinchButtonController.Signal.NONE, controller.update(true, true, 0L))
-        assertEquals(PinchButtonController.Signal.DOWN, controller.update(true, true, 420L))
-        assertEquals(PinchButtonController.Signal.UP, controller.update(false, true, 470L))
+        assertEquals(PinchButtonController.Signal.DOWN, controller.update(true, true, 700L))
+        assertEquals(PinchButtonController.Signal.UP, controller.update(false, true, 750L))
         assertFalse(controller.isHeld)
     }
 
@@ -63,8 +63,8 @@ class HandControlLogicTest {
         controller.update(true, true, 0L)
         controller.update(false, true, 70L)
         controller.update(true, true, 100L)
-        assertEquals(PinchButtonController.Signal.DOWN, controller.update(true, true, 520L))
-        assertEquals(PinchButtonController.Signal.UP, controller.update(false, false, 550L))
+        assertEquals(PinchButtonController.Signal.DOWN, controller.update(true, true, 800L))
+        assertEquals(PinchButtonController.Signal.UP, controller.update(false, false, 820L))
         assertFalse(controller.isHeld)
     }
 
