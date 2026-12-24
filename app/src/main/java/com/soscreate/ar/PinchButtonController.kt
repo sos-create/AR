@@ -1,17 +1,30 @@
 package com.soscreate.ar
 
 /**
- * A sustained index-to-thumb pinch starts a window grab. Releasing before the hold threshold
- * does nothing; quick clicks are handled separately by ThumbExtensionClickController.
+ * Drag is deliberately a two-step gesture:
+ * 1) a short index-to-thumb contact arms the drag;
+ * 2) a second contact held long enough starts it.
+ * A single accidental/long first pinch can therefore never move a window.
  */
 class PinchButtonController(
-    private val holdThresholdMs: Long = 420L
+    private val holdThresholdMs: Long = 420L,
+    private val firstTapMaxDurationMs: Long = 320L,
+    private val secondTapWindowMs: Long = 1_100L,
+    private val minimumTapDurationMs: Long = 30L
 ) {
     enum class Signal { NONE, CLICK, DOWN, UP }
-    private enum class Stage { IDLE, CONTACT, HELD }
+    private enum class Stage {
+        IDLE,
+        FIRST_CONTACT,
+        INVALID_FIRST_CONTACT,
+        ARMED,
+        SECOND_CONTACT,
+        HELD
+    }
 
     private var stage = Stage.IDLE
     private var contactStartedAt = 0L
+    private var firstTapReleasedAt = 0L
 
     val isHeld: Boolean
         get() = stage == Stage.HELD
@@ -22,18 +35,50 @@ class PinchButtonController(
             reset()
             return if (wasHeld) Signal.UP else Signal.NONE
         }
+
+        if (stage == Stage.ARMED && nowMs - firstTapReleasedAt > secondTapWindowMs) {
+            stage = Stage.IDLE
+        }
+
         when (stage) {
             Stage.IDLE -> if (contact) {
-                stage = Stage.CONTACT
+                stage = Stage.FIRST_CONTACT
                 contactStartedAt = nowMs
             }
-            Stage.CONTACT -> {
-                if (contact && nowMs - contactStartedAt >= holdThresholdMs) {
+
+            Stage.FIRST_CONTACT -> {
+                if (contact) {
+                    if (nowMs - contactStartedAt > firstTapMaxDurationMs) {
+                        stage = Stage.INVALID_FIRST_CONTACT
+                    }
+                } else {
+                    val duration = nowMs - contactStartedAt
+                    if (duration in minimumTapDurationMs..firstTapMaxDurationMs) {
+                        stage = Stage.ARMED
+                        firstTapReleasedAt = nowMs
+                    } else {
+                        reset()
+                    }
+                }
+            }
+
+            Stage.INVALID_FIRST_CONTACT -> if (!contact) reset()
+
+            Stage.ARMED -> if (contact) {
+                stage = Stage.SECOND_CONTACT
+                contactStartedAt = nowMs
+            }
+
+            Stage.SECOND_CONTACT -> {
+                if (!contact) {
+                    // A second quick tap is not a click and does not start a drag.
+                    reset()
+                } else if (nowMs - contactStartedAt >= holdThresholdMs) {
                     stage = Stage.HELD
                     return Signal.DOWN
                 }
-                if (!contact) reset()
             }
+
             Stage.HELD -> if (!contact) {
                 reset()
                 return Signal.UP
@@ -46,6 +91,7 @@ class PinchButtonController(
         val wasHeld = stage == Stage.HELD
         stage = Stage.IDLE
         contactStartedAt = 0L
+        firstTapReleasedAt = 0L
         return if (wasHeld) Signal.UP else Signal.NONE
     }
 }
