@@ -371,17 +371,22 @@ class HandGestureEngine(
             mediaPipePrediction != null -> mediaPipePrediction
             else -> landmarkPrediction
         }
-        val gesture = if (allowActions) gestureConfidenceFilter.update(prediction) else {
+        val stableGesture = if (allowActions) gestureConfidenceFilter.update(prediction) else {
             gestureConfidenceFilter.reset()
             ""
         }
+        // A clear landmark-level click pose bypasses the slower general gesture vote.
+        // The click controller still requires two consecutive frames and three folded
+        // frames before another tap can be emitted.
+        val clickCandidate = allowActions &&
+            landmarkPrediction?.name == "Pointing_Click" &&
+            landmarkPrediction.confidence >= 0.48f
+        val gesture = if (clickCandidate) "Pointing_Click" else stableGesture
         val gestureConfidence = prediction?.confidence ?: 0f
 
-        // Emit one click on entry into the stable pointing+thumb-extended pose. The
-        // release hysteresis prevents repeated taps if MediaPipe jitters while held.
         val thumbExtensionClick = if (allowActions) {
             thumbExtensionClickController.update(
-                clickPose = gesture == "Pointing_Click",
+                clickPose = clickCandidate,
                 handPresent = true
             )
         } else {
