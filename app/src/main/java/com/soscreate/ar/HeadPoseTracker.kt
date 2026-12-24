@@ -134,8 +134,10 @@ class HeadPoseTracker(
             )
         } else if (event.sensor.type == Sensor.TYPE_GYROSCOPE && usingGyroscopeFallback) {
             val previous = lastTimestamp
-            lastTimestamp = event.timestamp
-            if (previous == 0L) return
+            if (previous == 0L) {
+                lastTimestamp = event.timestamp
+                return
+            }
             val dt = ((event.timestamp - previous).toDouble() / 1_000_000_000.0)
                 .coerceIn(0.0, 0.035).toFloat()
             val (displayX, displayY) = when (displayRotation()) {
