@@ -233,7 +233,7 @@ class StereoSceneView(
     companion object {
         const val BROWSER_KEYBOARD_DISPLAY_ID = Int.MIN_VALUE + 42
         private const val KEYBOARD_VIRTUAL_ID = Int.MIN_VALUE + 41
-        private const val KEYBOARD_PITCH_OFFSET = 38f
+        private const val KEYBOARD_PITCH_OFFSET = 18f
         private const val KEYBOARD_DEFAULT_SCALE = 1.18f
         private const val KEYBOARD_EDGE_ZONE = 0.16f
         private const val KEY_BACKSPACE = "__BACKSPACE__"
