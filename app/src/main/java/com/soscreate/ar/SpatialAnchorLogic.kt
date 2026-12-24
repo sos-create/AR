@@ -14,6 +14,13 @@ data class PanelProjection(
  * This handles rotation only; it does not pretend to provide 6DoF position tracking.
  */
 object SpatialAnchorLogic {
+    const val MAX_ANCHOR_PITCH_DEGREES = 38f
+
+    /** Keep virtual windows inside a comfortable vertical band in the headset view. */
+    fun clampAnchorPitch(value: Float): Float =
+        if (value.isFinite()) value.coerceIn(-MAX_ANCHOR_PITCH_DEGREES, MAX_ANCHOR_PITCH_DEGREES)
+        else 0f
+
     fun shortestAngle(targetDegrees: Float, currentDegrees: Float): Float {
         var difference = targetDegrees - currentDegrees
         while (difference > 180f) difference -= 360f
@@ -34,7 +41,7 @@ object SpatialAnchorLogic {
         require(fieldOfViewDegrees in 20f..150f)
 
         val deltaYaw = shortestAngle(anchorYaw, headYaw)
-        val deltaPitch = anchorPitch - headPitch
+        val deltaPitch = clampAnchorPitch(anchorPitch) - headPitch
         val halfFovRadians = Math.toRadians(fieldOfViewDegrees / 2.0).toFloat()
         val focalX = width / (2f * tan(halfFovRadians))
         val focalY = height / (2f * tan(halfFovRadians))
