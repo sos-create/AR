@@ -6,81 +6,85 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PinchButtonControllerTest {
+
     @Test
-    fun shortPinchDoesNotProduceClick() {
+    fun firstShortPinchOnlyArmsTheNextHeldPinch() {
         val controller = PinchButtonController()
         assertEquals(PinchButtonController.Signal.NONE, controller.update(true, true, 100L))
         assertEquals(PinchButtonController.Signal.NONE, controller.update(false, true, 180L))
-        assertEquals(PinchButtonController.Signal.NONE, controller.update(false, true, 250L))
+        assertFalse(controller.isHeld)
     }
 
     @Test
-    fun sustainedPinchStartsOneGrabAndReleaseEndsIt() {
+    fun firstLongPinchNeverStartsDragging() {
         val controller = PinchButtonController()
         assertEquals(PinchButtonController.Signal.NONE, controller.update(true, true, 100L))
+        assertEquals(PinchButtonController.Signal.NONE, controller.update(true, true, 550L))
+        assertEquals(PinchButtonController.Signal.NONE, controller.update(false, true, 600L))
+        assertFalse(controller.isHeld)
+    }
+
+    @Test
+    fun secondPinchMustBeHeldBeforeDragStartsAndReleaseEndsIt() {
+        val controller = PinchButtonController()
+
+        // First tap: short contact and release. It only arms the next contact.
+        assertEquals(PinchButtonController.Signal.NONE, controller.update(true, true, 100L))
+        assertEquals(PinchButtonController.Signal.NONE, controller.update(false, true, 180L))
+
+        // Second contact: no drag until the 420 ms hold threshold is reached.
         assertEquals(PinchButtonController.Signal.NONE, controller.update(true, true, 300L))
-        assertEquals(PinchButtonController.Signal.DOWN, controller.update(true, true, 550L))
-        assertEquals(PinchButtonController.Signal.NONE, controller.update(true, true, 620L))
-        assertEquals(PinchButtonController.Signal.UP, controller.update(false, true, 700L))
-        assertEquals(PinchButtonController.Signal.NONE, controller.update(false, true, 720L))
+        assertEquals(PinchButtonController.Signal.NONE, controller.update(true, true, 650L))
+        assertEquals(PinchButtonController.Signal.DOWN, controller.update(true, true, 720L))
+        assertTrue(controller.isHeld)
+        assertEquals(PinchButtonController.Signal.NONE, controller.update(true, true, 780L))
+        assertEquals(PinchButtonController.Signal.UP, controller.update(false, true, 820L))
+        assertFalse(controller.isHeld)
     }
 
     @Test
-    fun repeatedShortPinchesStillDoNotClick() {
-        val controller = PinchButtonController()
-        assertEquals(PinchButtonController.Signal.NONE, controller.update(true, true, 100L))
-        assertEquals(PinchButtonController.Signal.NONE, controller.update(false, true, 150L))
-        assertEquals(PinchButtonController.Signal.NONE, controller.update(true, true, 300L))
-        assertEquals(PinchButtonController.Signal.NONE, controller.update(false, true, 350L))
-    }
-
-    @Test
-    fun oneSustainedContactStartsGrabWithoutDoublePinch() {
-        val controller = PinchButtonController()
-        assertEquals(PinchButtonController.Signal.NONE, controller.update(true, true, 100L))
-        assertEquals(PinchButtonController.Signal.DOWN, controller.update(true, true, 550L))
-        assertEquals(PinchButtonController.Signal.UP, controller.update(false, true, 620L))
-    }
-
-    @Test
-    fun lostHandReleasesActiveDrag() {
+    fun secondQuickTapDoesNotClickOrDrag() {
         val controller = PinchButtonController()
         controller.update(true, true, 100L)
-        controller.update(true, true, 600L)
-        assertEquals(PinchButtonController.Signal.UP, controller.update(false, false, 650L))
+        controller.update(false, true, 180L)
+        assertEquals(PinchButtonController.Signal.NONE, controller.update(true, true, 300L))
+        assertEquals(PinchButtonController.Signal.NONE, controller.update(false, true, 360L))
+        assertFalse(controller.isHeld)
+        // The rejected second tap does not leave a drag armed.
+        assertEquals(PinchButtonController.Signal.NONE, controller.update(true, true, 500L))
+        assertEquals(PinchButtonController.Signal.NONE, controller.update(false, true, 560L))
     }
 
     @Test
-    fun extendedThumbEmitsClickOnlyAfterFoldThenExtensionAndRequiresFoldingBeforeNext() {
-        val controller = ThumbExtensionClickController(enterFramesRequired = 2, releaseFramesRequired = 3)
-
-        // The hand must establish the folded-thumb pointing pose before a tap can be made.
-        repeat(3) { assertFalse(controller.update(clickPose = false, foldedPose = true)) }
-        assertFalse(controller.update(clickPose = true))
-        assertTrue(controller.update(clickPose = true))
-        assertFalse(controller.update(clickPose = true))
-        assertFalse(controller.update(clickPose = true))
-
-        // Bending after a click only re-arms; it never creates another click.
-        repeat(2) { assertFalse(controller.update(clickPose = false, foldedPose = true)) }
-        assertFalse(controller.update(clickPose = true))
-        repeat(3) { assertFalse(controller.update(clickPose = false, foldedPose = true)) }
-        assertFalse(controller.update(clickPose = true))
-        assertTrue(controller.update(clickPose = true))
-        assertFalse(controller.update(clickPose = true))
+    fun secondTapMustArriveBeforeTheArmingWindowExpires() {
+        val controller = PinchButtonController()
+        controller.update(true, true, 100L)
+        controller.update(false, true, 180L)
+        // This contact is now treated as a new first tap, not as the drag hold.
+        assertEquals(PinchButtonController.Signal.NONE, controller.update(true, true, 1_500L))
+        assertEquals(PinchButtonController.Signal.NONE, controller.update(true, true, 1_900L))
+        assertFalse(controller.isHeld)
     }
 
     @Test
-    fun losingHandResetsThumbClickControllerUntilFoldedPoseIsSeenAgain() {
-        val controller = ThumbExtensionClickController()
-        repeat(3) { assertFalse(controller.update(clickPose = false, foldedPose = true)) }
-        assertFalse(controller.update(clickPose = true))
-        assertTrue(controller.update(clickPose = true))
-        assertFalse(controller.update(clickPose = true, handPresent = false))
-        assertFalse(controller.update(clickPose = true))
-        repeat(3) { assertFalse(controller.update(clickPose = false, foldedPose = true)) }
-        assertFalse(controller.update(clickPose = true))
-        assertTrue(controller.update(clickPose = true))
+    fun losingHandDuringDragReleasesIt() {
+        val controller = PinchButtonController()
+        controller.update(true, true, 100L)
+        controller.update(false, true, 180L)
+        controller.update(true, true, 300L)
+        assertEquals(PinchButtonController.Signal.DOWN, controller.update(true, true, 720L))
+        assertEquals(PinchButtonController.Signal.UP, controller.update(false, false, 740L))
+        assertFalse(controller.isHeld)
     }
 
+    @Test
+    fun resetReleasesAnActiveDrag() {
+        val controller = PinchButtonController()
+        controller.update(true, true, 100L)
+        controller.update(false, true, 180L)
+        controller.update(true, true, 300L)
+        controller.update(true, true, 720L)
+        assertEquals(PinchButtonController.Signal.UP, controller.reset())
+        assertEquals(PinchButtonController.Signal.NONE, controller.reset())
+    }
 }
