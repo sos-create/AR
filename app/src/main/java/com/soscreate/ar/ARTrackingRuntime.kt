@@ -35,6 +35,7 @@ object ARTrackingRuntime {
     }
 
     fun publishPose(yaw: Float, pitch: Float, roll: Float) {
+        lastWorldPose = null
         lastPose = WorldAim(yaw, pitch)
         main.post { listeners.forEach { it.onTrackingPose(yaw, pitch, roll) } }
     }

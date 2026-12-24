@@ -279,8 +279,11 @@ object SpatialPanelController {
             runtime.window.anchorY = anchorY
             runtime.window.anchorZ = anchorZ
             runtime.window.worldAnchored = !headLocked
-        } else if (headLocked || !runtime.window.anchorX.isFinite()) {
+        } else {
             runtime.window.worldAnchored = false
+            runtime.window.anchorX = Float.NaN
+            runtime.window.anchorY = Float.NaN
+            runtime.window.anchorZ = Float.NaN
         }
         context?.getSharedPreferences("spatial_window_poses", Context.MODE_PRIVATE)
             ?.edit()

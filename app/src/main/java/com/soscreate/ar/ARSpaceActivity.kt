@@ -349,7 +349,7 @@ class ARSpaceActivity : ComponentActivity(), ARTrackingRuntime.Listener {
     override fun onTrackingPose(yaw: Float, pitch: Float, roll: Float) {
         if (::scene.isInitialized && !isDestroyed) {
             scene.setHeadPose(yaw, pitch, roll)
-            scene.setWorldCameraPose(null)
+            scene.setWorldCameraPose(ARTrackingRuntime.currentWorldPose())
         }
     }
 
