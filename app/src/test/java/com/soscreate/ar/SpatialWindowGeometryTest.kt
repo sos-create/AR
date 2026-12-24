@@ -55,7 +55,7 @@ class SpatialWindowGeometryTest {
             headYaw = 0f,
             headPitch = 0f,
             anchorYaw = 0f,
-            anchorPitch = -18f,
+            anchorPitch = -12f,
             distance = 2.35f,
             scale = 1.18f,
             headLocked = false,
@@ -65,6 +65,26 @@ class SpatialWindowGeometryTest {
         assertTrue(keyboard.top > 0f)
         assertTrue(keyboard.bottom < 500f)
         assertTrue(keyboard.centerY > 250f)
+    }
+
+    @Test
+    fun slightDownwardHeadTiltBringsKeyboardToCenterAndLeavesBrowserAbove() {
+        val browser = SpatialWindowGeometry.project(
+            eyeLeft = 0f, eyeTop = 0f, eyeWidth = 500f, eyeHeight = 500f,
+            headYaw = 0f, headPitch = -12f,
+            anchorYaw = 0f, anchorPitch = 0f,
+            distance = 2.35f, scale = 0.68f,
+            headLocked = false, leftEye = true
+        )
+        val keyboard = SpatialWindowGeometry.project(
+            eyeLeft = 0f, eyeTop = 0f, eyeWidth = 500f, eyeHeight = 500f,
+            headYaw = 0f, headPitch = -12f,
+            anchorYaw = 0f, anchorPitch = -12f,
+            distance = 2.35f, scale = 1.18f,
+            headLocked = false, leftEye = true
+        )
+        assertEquals(250f, keyboard.centerY, 0.01f)
+        assertTrue(browser.centerY < keyboard.centerY)
     }
 
     @Test
