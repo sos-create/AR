@@ -418,17 +418,14 @@ class HandGestureEngine(
         // CLICK after the second release; a single sustained contact emits DOWN/UP.
         val buttonSignal = pinchButtonSignal
 
-        // Keep the cursor on the index fingertip for taps and anchor held drags to the thumb pad.
-        val cursor = if (buttonSignal == PinchButtonController.Signal.CLICK) {
-            indexCursor
-        } else {
-            pinchCursorAnchor.resolve(
-                indexCursor = indexCursor,
-                thumbCursor = thumbCursor,
-                pinchActive = pinchActive,
-                signal = buttonSignal
-            )
-        }
+        // PinchCursorAnchor freezes the thumb-tip contact point on CLICK/DOWN/UP,
+        // so the click lands exactly where the two fingertips meet.
+        val cursor = pinchCursorAnchor.resolve(
+            indexCursor = indexCursor,
+            thumbCursor = thumbCursor,
+            pinchActive = pinchActive,
+            signal = buttonSignal
+        )
         val cursorX = cursor.first
         val cursorY = cursor.second
 
