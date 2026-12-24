@@ -194,7 +194,7 @@ object SpatialPanelController {
                 val now = SystemClock.elapsedRealtimeNanos()
                 val image = runCatching { source.acquireLatestImage() }.getOrNull() ?: return@setOnImageAvailableListener
                 try {
-                    if (now - runtime.lastFrameNs < 33_000_000L) return@setOnImageAvailableListener
+                    if (now - runtime.lastFrameNs < 50_000_000L) return@setOnImageAvailableListener
                     runtime.lastFrameNs = now
                     val bitmap = imageToBitmap(image) ?: return@setOnImageAvailableListener
                     main.post {
