@@ -113,47 +113,41 @@ class HandGestureLogicTest {
     }
 
     @Test
-    fun thumbExtensionClickRequiresFoldedPoseThenTwoExtensionFrames() {
-        val controller = ThumbExtensionClickController(enterFramesRequired = 2, releaseFramesRequired = 3)
-        repeat(5) { assertFalse(controller.update(clickPose = true)) }
-        repeat(3) { assertFalse(controller.update(clickPose = false, foldedPose = true)) }
-        assertFalse(controller.update(clickPose = true))
-        assertTrue(controller.update(clickPose = true))
-        repeat(5) { assertFalse(controller.update(clickPose = true)) }
+    fun middleRingContactProducesOneClickAndNeedsSeparationToRearm() {
+        val controller = ContactClickController(enterFramesRequired = 2, releaseFramesRequired = 3)
+        repeat(3) { assertFalse(controller.update(contactPose = false)) }
+        assertFalse(controller.update(contactPose = true))
+        assertTrue(controller.update(contactPose = true))
+        repeat(5) { assertFalse(controller.update(contactPose = true)) }
+
+        // Two separated frames are not enough to arm another click.
+        repeat(2) { assertFalse(controller.update(contactPose = false)) }
+        assertFalse(controller.update(contactPose = true))
+        assertFalse(controller.update(contactPose = false))
+        assertFalse(controller.update(contactPose = true))
+        assertFalse(controller.update(contactPose = false))
+        assertFalse(controller.update(contactPose = true))
+        assertTrue(controller.update(contactPose = true))
     }
 
     @Test
-    fun bendingThumbAfterClickDoesNotClickAndThreeFoldedFramesRearmIt() {
-        val controller = ThumbExtensionClickController(enterFramesRequired = 2, releaseFramesRequired = 3)
-        repeat(3) { assertFalse(controller.update(clickPose = false, foldedPose = true)) }
-        assertFalse(controller.update(clickPose = true))
-        assertTrue(controller.update(clickPose = true))
-
-        // A short fold is not enough; only three uninterrupted folded frames re-arm the click.
-        repeat(2) { assertFalse(controller.update(clickPose = false, foldedPose = true)) }
-        assertFalse(controller.update(clickPose = true))
-        repeat(3) { assertFalse(controller.update(clickPose = false, foldedPose = true)) }
-        assertFalse(controller.update(clickPose = true))
-        assertTrue(controller.update(clickPose = true))
-    }
-
-    @Test
-    fun losingHandDisarmsClickUntilFoldedPoseIsSeenAgain() {
-        val controller = ThumbExtensionClickController(enterFramesRequired = 1, releaseFramesRequired = 2)
-        assertFalse(controller.update(clickPose = false, foldedPose = true))
-        assertFalse(controller.update(clickPose = false, foldedPose = true))
-        assertFalse(controller.update(clickPose = true, handPresent = false))
-        assertFalse(controller.update(clickPose = true))
-        assertFalse(controller.update(clickPose = false, foldedPose = true))
-        assertFalse(controller.update(clickPose = false, foldedPose = true))
-        assertTrue(controller.update(clickPose = true))
+    fun losingHandDisarmsMiddleRingClickUntilContactIsReleasedAgain() {
+        val controller = ContactClickController(enterFramesRequired = 1, releaseFramesRequired = 2)
+        repeat(2) { assertFalse(controller.update(contactPose = false)) }
+        assertTrue(controller.update(contactPose = true))
+        assertFalse(controller.update(contactPose = true, handPresent = false))
+        assertFalse(controller.update(contactPose = true))
+        assertFalse(controller.update(contactPose = false))
+        assertFalse(controller.update(contactPose = true))
+        assertFalse(controller.update(contactPose = false))
+        assertTrue(controller.update(contactPose = true))
     }
 
     @Test
     fun documentsOnlyActionsThatAreActuallyMapped() {
         assertTrue(HandGestureLogic.describeGesture("Pointing_Up").contains("курсор"))
         assertTrue(HandGestureLogic.describeGesture("Open_Palm").contains("без действия"))
-        assertTrue(HandGestureLogic.describeGesture("Pointing_Click").contains("нажатия"))
+        assertTrue(HandGestureLogic.describeGesture("Middle_Ring_Click").contains("нажатия"))
         assertTrue(HandGestureLogic.describeGesture("Closed_Fist").contains("прокрутка"))
         assertTrue(HandGestureLogic.describeGesture("Thumb_Up").contains("центрировать"))
         assertTrue(HandGestureLogic.describeGesture("Victory").contains("выход"))
