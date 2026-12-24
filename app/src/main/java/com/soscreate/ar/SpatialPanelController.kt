@@ -141,8 +141,8 @@ object SpatialPanelController {
         val flags = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC or
             DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION or
             DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY or
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH or
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_DESTROY_CONTENT_ON_REMOVAL
+            FLAG_SUPPORTS_TOUCH or
+            FLAG_DESTROY_CONTENT_ON_REMOVAL
 
         val display = try {
             displayManager.createVirtualDisplay(
@@ -330,6 +330,9 @@ object SpatialPanelController {
         imageThread = null
         imageHandler = null
     }
+
+    private const val FLAG_SUPPORTS_TOUCH = 1 shl 6
+    private const val FLAG_DESTROY_CONTENT_ON_REMOVAL = 1 shl 8
 
     private fun snapshot(): List<VrSpatialWindow> = synchronized(panels) {
         panels.values.map { it.window }
