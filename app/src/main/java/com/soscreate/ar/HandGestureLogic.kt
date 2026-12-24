@@ -70,7 +70,8 @@ object HandGestureLogic {
     }
 
     fun describeGesture(name: String): String = when (name) {
-        "Pointing_Up" -> "Указательный вверх · поза распознана"
+        "Pointing_Click" -> "Указательный наведён · выпрями большой палец для нажатия"
+        "Pointing_Up" -> "Указательный наведён · курсор"
         "Open_Palm" -> "Открытая ладонь · нажать"
         "Closed_Fist" -> "Кулак · прокрутка"
         "Thumb_Up" -> "Большой палец вверх · центрировать взгляд"
@@ -223,5 +224,49 @@ class PinchRatioFilter(
         enterFrames = 0
         exitFrames = 0
         return false
+    }
+}
+
+
+/**
+ * Emits one click on entry into the pointing + extended-thumb pose. A few stable folded-thumb
+ * frames are required before another click is armed, preventing repeats from landmark jitter.
+ */
+class ThumbExtensionClickController(
+    private val releaseFramesRequired: Int = 3
+) {
+    private var armed = true
+    private var releaseFrames = 0
+
+    init {
+        require(releaseFramesRequired >= 1)
+    }
+
+    fun update(clickPose: Boolean, handPresent: Boolean = true): Boolean {
+        if (!handPresent) {
+            reset()
+            return false
+        }
+        if (clickPose) {
+            releaseFrames = 0
+            if (armed) {
+                armed = false
+                return true
+            }
+            return false
+        }
+        if (!armed) {
+            releaseFrames++
+            if (releaseFrames >= releaseFramesRequired) {
+                armed = true
+                releaseFrames = 0
+            }
+        }
+        return false
+    }
+
+    fun reset() {
+        armed = true
+        releaseFrames = 0
     }
 }
