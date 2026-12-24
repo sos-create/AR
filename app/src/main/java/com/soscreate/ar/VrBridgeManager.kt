@@ -38,12 +38,24 @@ object VrBridgeManager {
     )
 
     fun suggestedHost(): String = runCatching {
-        val interfaces = NetworkInterface.getNetworkInterfaces().toList()
-        val addresses = interfaces
-            .sortedBy { if (it.name.startsWith("wlan", true)) 0 else 1 }
-            .flatMap { it.inetAddresses.toList() }
-            .filter { it is java.net.Inet4Address && !it.isLoopbackAddress && !it.isLinkLocalAddress && it.isSiteLocalAddress }
-        addresses.firstOrNull()?.hostAddress ?: "127.0.0.1"
+        val interfaces = mutableListOf<NetworkInterface>()
+        val enumeration = NetworkInterface.getNetworkInterfaces()
+        while (enumeration != null && enumeration.hasMoreElements()) {
+            interfaces += enumeration.nextElement()
+        }
+        val ordered = interfaces.sortedBy { if (it.name.startsWith("wlan", true)) 0 else 1 }
+        for (network in ordered) {
+            val addresses = network.inetAddresses
+            while (addresses.hasMoreElements()) {
+                val address = addresses.nextElement()
+                if (address is java.net.Inet4Address &&
+                    !address.isLoopbackAddress &&
+                    !address.isLinkLocalAddress &&
+                    address.isSiteLocalAddress
+                ) return@runCatching address.hostAddress
+            }
+        }
+        "127.0.0.1"
     }.getOrDefault("127.0.0.1")
 
     fun savedSettings(context: Context): Pair<String, Int>? {
