@@ -94,6 +94,51 @@ class HandPoseClassifierTest {
     }
 
     @Test
+    fun recognizesPointingClickAtManyThreeDimensionalCameraAngles() {
+        val points = handPose(
+            index = FingerPose.EXTENDED,
+            middle = FingerPose.CURLED,
+            ring = FingerPose.CURLED,
+            little = FingerPose.CURLED
+        ).toMutableList()
+        setThumbExtended(points)
+
+        val orientations = listOf(
+            Triple(0f, 0f, 0f),
+            Triple(90f, 0f, 0f),
+            Triple(0f, 90f, 0f),
+            Triple(0f, 0f, 180f),
+            Triple(63f, 41f, -37f),
+            Triple(137f, -72f, 219f),
+            Triple(248f, 111f, 54f),
+            Triple(-82f, 173f, 301f)
+        )
+
+        orientations.forEach { (x, y, z) ->
+            val rotated = rotate3d(points, x, y, z)
+            assertEquals(
+                "failed at rotation x=$x y=$y z=$z",
+                "Pointing_Click",
+                HandPoseClassifier.classify(rotated, rotated)
+            )
+        }
+    }
+
+    @Test
+    fun rejectsBentThumbEvenWhenItsTipIsFarFromThePalm() {
+        val points = handPose(
+            index = FingerPose.EXTENDED,
+            middle = FingerPose.CURLED,
+            ring = FingerPose.CURLED,
+            little = FingerPose.CURLED
+        ).toMutableList()
+        points[2] = HandPoint(0.39f, 0.70f)
+        points[3] = HandPoint(0.29f, 0.70f)
+        points[4] = HandPoint(0.35f, 0.59f)
+        assertEquals("Pointing_Up", HandPoseClassifier.classify(points))
+    }
+
+    @Test
     fun recognizesPointingClickWhenTheWholeHandIsRotated() {
         val points = handPose(
             index = FingerPose.EXTENDED,
@@ -125,6 +170,44 @@ class HandPoseClassifierTest {
     @Test
     fun rejectsIncompleteLandmarkList() {
         assertNull(HandPoseClassifier.classify(List(10) { HandPoint(0.5f, 0.5f) }))
+    }
+
+    private fun rotate3d(
+        points: List<HandPoint>,
+        xDegrees: Float,
+        yDegrees: Float,
+        zDegrees: Float
+    ): List<HandPoint> {
+        val centerX = points.map { it.x }.average().toFloat()
+        val centerY = points.map { it.y }.average().toFloat()
+        val centerZ = points.map { it.z }.average().toFloat()
+        val xAngle = Math.toRadians(xDegrees.toDouble())
+        val yAngle = Math.toRadians(yDegrees.toDouble())
+        val zAngle = Math.toRadians(zDegrees.toDouble())
+        val cx = kotlin.math.cos(xAngle).toFloat()
+        val sx = kotlin.math.sin(xAngle).toFloat()
+        val cy = kotlin.math.cos(yAngle).toFloat()
+        val sy = kotlin.math.sin(yAngle).toFloat()
+        val cz = kotlin.math.cos(zAngle).toFloat()
+        val sz = kotlin.math.sin(zAngle).toFloat()
+
+        return points.map { point ->
+            val x0 = point.x - centerX
+            val y0 = point.y - centerY
+            val z0 = point.z - centerZ
+
+            val x1 = x0
+            val y1 = y0 * cx - z0 * sx
+            val z1 = y0 * sx + z0 * cx
+
+            val x2 = x1 * cy + z1 * sy
+            val y2 = y1
+            val z2 = -x1 * sy + z1 * cy
+
+            val x3 = x2 * cz - y2 * sz
+            val y3 = x2 * sz + y2 * cz
+            HandPoint(x3 + centerX, y3 + centerY, z2 + centerZ)
+        }
     }
 
     private enum class FingerPose { EXTENDED, CURLED }
