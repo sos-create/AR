@@ -203,7 +203,8 @@ class ARSpaceActivity : ComponentActivity(), ARTrackingRuntime.Listener {
         webView.onResume()
         ensureHandTracking()
         if (browserVisible) {
-            scene.setBrowserKeyboardVisible(true)
+            // Preserve the user's K-button choice when returning from Android settings
+            // or the input-method picker; opening the browser itself still enables it.
             scheduleSnapshot()
         }
     }
