@@ -24,7 +24,11 @@ class HeadPoseTracker(
 
     private val displayContext = context
     private val manager = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
-    private val rotationVector = manager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+    // Pitch-only tracking does not need magnetometer-based absolute yaw. Prefer the
+    // game rotation vector (gyro + accelerometer) to avoid magnetic-field disturbances;
+    // fall back to the full rotation vector on devices without it.
+    private val rotationVector = manager.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
+        ?: manager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
     private val gyroscope = manager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
     private val rotationMatrix = FloatArray(9)
     private val displayRotationMatrix = FloatArray(9)
