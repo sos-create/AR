@@ -76,6 +76,7 @@ class HandTrackingForegroundService : LifecycleService() {
     }
 
     private fun startTracking(rotation: Int, useArCore: Boolean) {
+        startPitchTracker(rotation)
         if (useArCore) {
             val size = android.util.Size(
                 resources.displayMetrics.widthPixels.coerceAtLeast(1),
@@ -104,6 +105,33 @@ class HandTrackingForegroundService : LifecycleService() {
         } else {
             startSensorCameraTracking(rotation)
         }
+    }
+
+    /** A single vertical-pitch tracker is shared by both camera backends. */
+    private fun startPitchTracker(rotation: Int) {
+        if (tracker != null) return
+        val head = HeadPoseTracker(this, { yaw, pitch, roll ->
+            ARTrackingRuntime.publishPose(yaw, pitch, roll)
+        }, displayRotationOverride = rotation)
+        tracker = head
+        ARTrackingRuntime.setPitchTrackingAction { enabled ->
+            head.setPitchTrackingEnabled(enabled)
+        }
+        head.start()
+    }
+
+    private fun startSensorCameraTracking(rotation: Int) {
+        if (cameraFeed != null) return
+        cameraFeed = CameraFeed(
+            context = this,
+            lifecycleOwner = this,
+            onFrame = ARTrackingRuntime::publishFrame,
+            onHandInput = ARTrackingRuntime::publishInput,
+            onStatus = ARTrackingRuntime::publishCameraStatus,
+            onGestureStatus = ARTrackingRuntime::publishGestureStatus,
+            headPoseAt = { timeMs -> tracker?.poseAt(timeMs) },
+            displayRotationOverride = rotation
+        ).also { it.start() }
     }
 
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -136,6 +164,7 @@ class HandTrackingForegroundService : LifecycleService() {
         tracker?.stop()
         tracker = null
         ARTrackingRuntime.setRecenterAction(null)
+        ARTrackingRuntime.setPitchTrackingAction(null)
         started = false
         super.onDestroy()
     }
