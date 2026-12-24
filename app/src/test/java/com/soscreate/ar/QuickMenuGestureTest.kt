@@ -7,33 +7,17 @@ import org.junit.Test
 
 class QuickMenuGestureTest {
 
-    private fun rightHandPose(): List<HandPoint> {
+    private fun openPalmPose(): List<HandPoint> {
         val points = MutableList(21) { HandPoint(0.5f, 0.6f) }
         points[0] = HandPoint(0.59f, 0.85f)
 
-        // Index finger straight and pointing upward.
-        points[5] = HandPoint(0.50f, 0.60f)
-        points[6] = HandPoint(0.51f, 0.40f)
-        points[7] = HandPoint(0.515f, 0.27f)
-        points[8] = HandPoint(0.52f, 0.16f)
+        // All four fingers straight; orientation is irrelevant to the classifier.
+        setFinger(points, 5, 6, 7, 8, 0.50f)
+        setFinger(points, 9, 10, 11, 12, 0.57f)
+        setFinger(points, 13, 14, 15, 16, 0.65f)
+        setFinger(points, 17, 18, 19, 20, 0.71f)
 
-        // Middle, ring and little fingers folded down.
-        points[9] = HandPoint(0.57f, 0.60f)
-        points[10] = HandPoint(0.61f, 0.65f)
-        points[11] = HandPoint(0.59f, 0.69f)
-        points[12] = HandPoint(0.57f, 0.72f)
-
-        points[13] = HandPoint(0.65f, 0.62f)
-        points[14] = HandPoint(0.69f, 0.67f)
-        points[15] = HandPoint(0.67f, 0.71f)
-        points[16] = HandPoint(0.65f, 0.74f)
-
-        points[17] = HandPoint(0.71f, 0.63f)
-        points[18] = HandPoint(0.74f, 0.68f)
-        points[19] = HandPoint(0.72f, 0.72f)
-        points[20] = HandPoint(0.70f, 0.75f)
-
-        // Thumb is extended horizontally.
+        // Thumb extended outward from the palm.
         points[1] = HandPoint(0.48f, 0.68f)
         points[2] = HandPoint(0.40f, 0.65f)
         points[3] = HandPoint(0.31f, 0.65f)
@@ -41,29 +25,62 @@ class QuickMenuGestureTest {
         return points
     }
 
+    private fun setFinger(
+        points: MutableList<HandPoint>,
+        mcp: Int,
+        pip: Int,
+        dip: Int,
+        tip: Int,
+        x: Float
+    ) {
+        points[mcp] = HandPoint(x, 0.60f)
+        points[pip] = HandPoint(x - 0.01f, 0.43f)
+        points[dip] = HandPoint(x - 0.02f, 0.28f)
+        points[tip] = HandPoint(x - 0.025f, 0.12f)
+    }
+
     @Test
     fun onlyAnatomicalRightHandTriggersOnUnmirroredRearCamera() {
-        val pose = rightHandPose()
+        val pose = openPalmPose()
         assertTrue(QuickMenuGesture.matchesRightHandPose("Left", pose, true))
         assertFalse(QuickMenuGesture.matchesRightHandPose("Right", pose, true))
         assertTrue(QuickMenuGesture.matchesRightHandPose("Right", pose, false))
     }
 
     @Test
-    fun sameQuickMenuPoseStillTriggersAfterWristRotation() {
-        val original = rightHandPose()
-        val rotated = original.map { point ->
-            HandPoint(0.5f - (point.y - 0.5f), 0.5f + (point.x - 0.5f), point.z)
+    fun openPalmStillTriggersAfterFullThreeDimensionalRotation() {
+        val original = openPalmPose()
+        val rotations = listOf(
+            Triple(90f, 0f, 0f),
+            Triple(0f, 90f, 0f),
+            Triple(63f, 41f, -37f),
+            Triple(137f, -72f, 219f),
+            Triple(248f, 111f, 54f)
+        )
+        rotations.forEach { (x, y, z) ->
+            val rotated = rotate3d(original, x, y, z)
+            assertTrue(
+                "failed at rotation x=$x y=$y z=$z",
+                QuickMenuGesture.matchesRightHandPose("Left", rotated)
+            )
         }
-        assertTrue(QuickMenuGesture.matchesRightHandPose("Left", rotated))
     }
 
     @Test
-    fun openMiddleFingerDoesNotTrigger() {
-        val pose = rightHandPose().toMutableList()
-        pose[9] = HandPoint(0.57f, 0.60f)
-        pose[10] = HandPoint(0.58f, 0.40f)
-        pose[12] = HandPoint(0.59f, 0.16f)
+    fun aPointingClickPoseDoesNotTriggerQuickMenu() {
+        val pose = MutableList(21) { HandPoint(0.5f, 0.6f) }
+        pose[0] = HandPoint(0.50f, 0.82f)
+        setFinger(pose, 5, 6, 7, 8, 0.32f)
+        // Fold the other three fingers.
+        listOf(9 to 0.44f, 13 to 0.56f, 17 to 0.67f).forEach { (mcp, x) ->
+            pose[mcp] = HandPoint(x, 0.60f)
+            pose[mcp + 1] = HandPoint(x + 0.04f, 0.66f)
+            pose[mcp + 2] = HandPoint(x - 0.01f, 0.73f)
+            pose[mcp + 3] = HandPoint(x - 0.06f, 0.68f)
+        }
+        pose[2] = HandPoint(0.39f, 0.70f)
+        pose[3] = HandPoint(0.385f, 0.59f)
+        pose[4] = HandPoint(0.38f, 0.48f)
         assertFalse(QuickMenuGesture.matchesRightHandPose("Left", pose))
     }
 
@@ -95,5 +112,40 @@ class QuickMenuGestureTest {
         detector.update(false, 3_201L)
         assertFalse(detector.update(true, 3_300L))
         assertTrue(detector.update(true, 6_300L))
+    }
+
+    private fun rotate3d(
+        points: List<HandPoint>,
+        xDegrees: Float,
+        yDegrees: Float,
+        zDegrees: Float
+    ): List<HandPoint> {
+        val centerX = points.map { it.x }.average().toFloat()
+        val centerY = points.map { it.y }.average().toFloat()
+        val centerZ = points.map { it.z }.average().toFloat()
+        val xAngle = Math.toRadians(xDegrees.toDouble())
+        val yAngle = Math.toRadians(yDegrees.toDouble())
+        val zAngle = Math.toRadians(zDegrees.toDouble())
+        val cx = kotlin.math.cos(xAngle).toFloat()
+        val sx = kotlin.math.sin(xAngle).toFloat()
+        val cy = kotlin.math.cos(yAngle).toFloat()
+        val sy = kotlin.math.sin(yAngle).toFloat()
+        val cz = kotlin.math.cos(zAngle).toFloat()
+        val sz = kotlin.math.sin(zAngle).toFloat()
+
+        return points.map { point ->
+            val x0 = point.x - centerX
+            val y0 = point.y - centerY
+            val z0 = point.z - centerZ
+            val x1 = x0
+            val y1 = y0 * cx - z0 * sx
+            val z1 = y0 * sx + z0 * cx
+            val x2 = x1 * cy + z1 * sy
+            val y2 = y1
+            val z2 = -x1 * sy + z1 * cy
+            val x3 = x2 * cz - y2 * sz
+            val y3 = x2 * sz + y2 * cz
+            HandPoint(x3 + centerX, y3 + centerY, z2 + centerZ)
+        }
     }
 }
