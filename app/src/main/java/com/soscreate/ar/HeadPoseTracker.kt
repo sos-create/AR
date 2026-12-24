@@ -44,6 +44,7 @@ class HeadPoseTracker(
     private var roll = 0f
     private var lastTimestamp = 0L
     private var usingGyroscopeFallback = false
+    @Volatile private var pitchTrackingEnabled = false
 
     @Suppress("DEPRECATION")
     private fun displayRotation(): Int = displayRotationOverride ?: if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -94,13 +95,44 @@ class HeadPoseTracker(
     fun start() {
         manager.unregisterListener(this)
         sensorThread?.quitSafely()
-        sensorThread = HandlerThread("AR-HeadPose-Sensors").apply { start() }
+        sensorThread = HandlerThread("AR-HeadPitch-Sensors").apply { start() }
         sensorHandler = Handler(sensorThread!!.looper)
         initialized = false
         lastTimestamp = 0L
         synchronized(this) { poseHistory.clear() }
-        usingGyroscopeFallback = rotationVector == null
+        if (pitchTrackingEnabled) registerVerticalSensor()
+        else {
+            onPose(0f, 0f, 0f)
+            addPose(SystemClock.elapsedRealtime())
+        }
+    }
+
+    /** The only head sensor used here is registered while the spatial keyboard is visible. */
+    fun setPitchTrackingEnabled(enabled: Boolean) {
+        if (pitchTrackingEnabled == enabled) return
+        pitchTrackingEnabled = enabled
+        val change = Runnable {
+            manager.unregisterListener(this)
+            initialized = false
+            lastTimestamp = 0L
+            synchronized(this) { poseHistory.clear() }
+            if (enabled) {
+                registerVerticalSensor()
+            } else {
+                filteredPitch = 0f
+                basePitch = 0f
+                pitch = 0f
+                addPose(SystemClock.elapsedRealtime())
+                onPose(0f, 0f, 0f)
+            }
+        }
         val handler = sensorHandler
+        if (handler != null) handler.post(change) else change.run()
+    }
+
+    private fun registerVerticalSensor() {
+        val handler = sensorHandler ?: return
+        usingGyroscopeFallback = rotationVector == null
         val primary = rotationVector ?: gyroscope
         val registered = primary?.let {
             manager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME, handler)
@@ -124,25 +156,23 @@ class HeadPoseTracker(
     }
 
     fun recenter() {
-        baseYaw = filteredYaw
-        basePitch = filteredPitch
-        initialized = true
+        if (pitchTrackingEnabled) {
+            basePitch = filteredPitch
+            initialized = true
+        }
         synchronized(this) { poseHistory.clear() }
         publishPose(SystemClock.elapsedRealtimeNanos())
     }
 
     override fun onSensorChanged(event: SensorEvent) {
+        if (!pitchTrackingEnabled) return
+
         if (event.sensor.type == Sensor.TYPE_ROTATION_VECTOR) {
             SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
             val (xAxis, yAxis) = displayAxes()
             SensorManager.remapCoordinateSystem(rotationMatrix, xAxis, yAxis, displayRotationMatrix)
             SensorManager.getOrientation(displayRotationMatrix, orientation)
-            updateFiltered(
-                radiansToDegrees(orientation[0]),
-                radiansToDegrees(orientation[1]),
-                radiansToDegrees(orientation[2]),
-                event.timestamp
-            )
+            updatePitchOnly(radiansToDegrees(orientation[1]), event.timestamp)
         } else if (event.sensor.type == Sensor.TYPE_GYROSCOPE && usingGyroscopeFallback) {
             val previous = lastTimestamp
             if (previous == 0L) {
@@ -151,17 +181,47 @@ class HeadPoseTracker(
             }
             val dt = ((event.timestamp - previous).toDouble() / 1_000_000_000.0)
                 .coerceIn(0.0, 0.035).toFloat()
-            val (displayX, displayY) = when (displayRotation()) {
-                Surface.ROTATION_90 -> event.values[1] to -event.values[0]
-                Surface.ROTATION_180 -> -event.values[0] to -event.values[1]
-                Surface.ROTATION_270 -> -event.values[1] to event.values[0]
-                else -> event.values[0] to event.values[1]
+            val verticalAxis = when (displayRotation()) {
+                Surface.ROTATION_90 -> event.values[1]
+                Surface.ROTATION_180 -> -event.values[0]
+                Surface.ROTATION_270 -> -event.values[1]
+                else -> event.values[0]
             }
-            val gyroYaw = filteredYaw + radiansToDegrees(event.values[2] * dt)
-            val gyroPitch = filteredPitch + radiansToDegrees(displayX * dt)
-            val gyroRoll = filteredRoll + radiansToDegrees(displayY * dt)
-            updateFiltered(gyroYaw, gyroPitch, gyroRoll, event.timestamp, alreadyFiltered = true)
+            updatePitchOnly(
+                filteredPitch + radiansToDegrees(verticalAxis * dt),
+                event.timestamp,
+                alreadyIntegrated = true
+            )
         }
+    }
+
+    private fun updatePitchOnly(
+        targetPitch: Float,
+        timestamp: Long,
+        alreadyIntegrated: Boolean = false
+    ) {
+        val previous = lastTimestamp
+        lastTimestamp = timestamp
+        if (!initialized || previous == 0L) {
+            filteredPitch = targetPitch
+            basePitch = targetPitch
+            initialized = true
+            publishPose(timestamp)
+            return
+        }
+
+        val dt = ((timestamp - previous).toDouble() / 1_000_000_000.0)
+            .coerceIn(0.001, 0.08).toFloat()
+        val alpha = if (alreadyIntegrated) 0.34f
+            else (dt / (0.075f + dt)).coerceIn(0.08f, 0.65f)
+        val delta = HeadPoseStability.stabilizeDelta(
+            targetPitch - filteredPitch,
+            dt,
+            deadbandDegrees = 0.18f,
+            maximumDegreesPerSecond = 260f
+        )
+        filteredPitch += delta * alpha
+        publishPose(timestamp)
     }
 
     private fun updateFiltered(
@@ -212,11 +272,12 @@ class HeadPoseTracker(
     }
 
     private fun publishPose(timestampNs: Long) {
-        yaw = normalizeAngle(filteredYaw - baseYaw)
-        pitch = (filteredPitch - basePitch).coerceIn(-89f, 89f)
-        roll = normalizeAngle(filteredRoll)
+        // Only pitch is exposed. Horizontal rotation and roll are intentionally discarded.
+        yaw = 0f
+        pitch = if (pitchTrackingEnabled) (filteredPitch - basePitch).coerceIn(-75f, 75f) else 0f
+        roll = 0f
         addPose(timestampNs / 1_000_000L)
-        onPose(yaw, pitch, 0f)
+        onPose(0f, pitch, 0f)
     }
 
     @Synchronized
@@ -245,7 +306,6 @@ class HeadPoseTracker(
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
 
     private companion object {
-        const val SMOOTHING_SECONDS = 0.115f
         const val MAX_HISTORY_MS = 850L
         const val MAX_EXTRAPOLATION_MS = 120L
         const val MAX_HISTORY_EDGE_MS = 100L
