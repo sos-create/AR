@@ -284,3 +284,58 @@ class ContactClickController(
         releaseFrames = 0
     }
 }
+
+
+/**
+ * Continuous browser scrolling from the anatomical left fist.
+ * The first fist frame captures a neutral height. Moving the fist down produces a
+ * negative value for the scene's existing drag-scroll callback (which inverts it
+ * into a positive page scroll); moving up produces the opposite sign.
+ */
+class LeftFistScrollController(
+    private val deadZone: Float = 0.045f,
+    private val gain: Float = 0.015f,
+    private val maximumSpeed: Float = 0.0028f,
+    private val smoothing: Float = 0.35f
+) {
+    private var active = false
+    private var neutralY = 0f
+    private var filteredSpeed = 0f
+
+    init {
+        require(deadZone >= 0f)
+        require(gain > 0f)
+        require(maximumSpeed > 0f)
+        require(smoothing in 0f..1f)
+    }
+
+    /** Returns scroll input per frame; zero immediately cancels scrolling. */
+    fun update(fistClosed: Boolean, palmY: Float): Float {
+        if (!fistClosed || !palmY.isFinite()) {
+            reset()
+            return 0f
+        }
+
+        if (!active) {
+            active = true
+            neutralY = palmY
+            filteredSpeed = 0f
+            return 0f
+        }
+
+        val displacement = palmY - neutralY
+        val magnitude = (kotlin.math.abs(displacement) - deadZone).coerceAtLeast(0f)
+        val speed = (magnitude * gain).coerceAtMost(maximumSpeed)
+        val target = if (displacement > 0f) -speed else speed
+        filteredSpeed += (target - filteredSpeed) * smoothing
+        return filteredSpeed
+    }
+
+    fun reset() {
+        active = false
+        neutralY = 0f
+        filteredSpeed = 0f
+    }
+
+    fun isActive(): Boolean = active
+}
