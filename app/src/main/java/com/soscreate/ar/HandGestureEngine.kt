@@ -294,15 +294,23 @@ class HandGestureEngine(
                     HandPoint(point.x(), point.y(), point.z())
                 }.orEmpty()
                 val leftPrediction = HandPoseClassifier.classifyWithConfidence(
-                    leftWorldPoints.ifEmpty { leftImagePoints },
-                    leftImagePoints
-                )
-                val fistClosed = leftPrediction?.let {
-                    it.name == "Closed_Fist" && it.confidence >= 0.50f
-                } == true
-                val palmY = if (leftImagePoints.size > 9) {
-                    val centerY = (leftImagePoints[0].y + leftImagePoints[9].y) * 0.5f
-                    mapToVisibleCrop(bitmap, leftImagePoints[0].x, centerY).second
+                    leftWorldPoints, leftImagePoints
+                ) ?: HandPoseClassifier.classifyWithConfidence(leftImagePoints, leftImagePoints)
+                val modelGesture = categories.getOrNull(leftHandIndex)?.firstOrNull()
+                val modelName = modelGesture?.categoryName().orEmpty()
+                val modelScore = modelGesture?.score() ?: 0f
+                val fistClosed = when (leftPrediction?.name) {
+                    "Closed_Fist" -> leftPrediction.confidence >= 0.50f
+                    "Open_Palm" -> false
+                    else -> modelName == "Closed_Fist" && modelScore >= 0.60f
+                }
+                // Follow the centre of the palm rather than one wrist landmark. This
+                // remains steadier when the wrist bends or the clenched hand rolls.
+                val palmIndices = intArrayOf(0, 5, 9, 13, 17)
+                val palmY = if (palmIndices.all { it < leftImagePoints.size }) {
+                    val centerX = palmIndices.map { leftImagePoints[it].x }.average().toFloat()
+                    val centerY = palmIndices.map { leftImagePoints[it].y }.average().toFloat()
+                    mapToVisibleCrop(bitmap, centerX, centerY).second
                 } else {
                     Float.NaN
                 }
@@ -313,7 +321,15 @@ class HandGestureEngine(
             0f
         }
 
-        val bestHandIndex = hands.indices.maxByOrNull { localIndex ->
+        // Use the anatomical right hand as the pointer whenever it is visible.
+        // The left hand remains independently available for fist-based page scrolling.
+        val rightHandIndices = hands.indices.filter { localIndex ->
+            val label = handedness.getOrNull(originalIndices[localIndex])
+                ?.firstOrNull()?.categoryName().orEmpty()
+            QuickMenuGesture.isAnatomicalRightHand(label, unmirroredBackCamera = true)
+        }
+        val pointerCandidates = rightHandIndices.ifEmpty { hands.indices.toList() }
+        val bestHandIndex = pointerCandidates.maxByOrNull { localIndex ->
             val candidate = categories.getOrNull(originalIndices[localIndex])?.firstOrNull()
             val score = candidate?.score() ?: 0f
             val name = candidate?.categoryName().orEmpty()
@@ -322,9 +338,9 @@ class HandGestureEngine(
             ) score + 1f else score
         } ?: 0
 
-        // Keep one anatomical hand as the pointer while it remains visible.
+        // Keep the selected anatomical hand stable while it remains in the preferred set.
         val activeHandIndex = if (activeHandSide.isNotBlank()) {
-            hands.indices.firstOrNull { localIndex ->
+            pointerCandidates.firstOrNull { localIndex ->
                 handedness.getOrNull(originalIndices[localIndex])
                     ?.firstOrNull()?.categoryName().orEmpty() == activeHandSide
             } ?: bestHandIndex
@@ -332,11 +348,15 @@ class HandGestureEngine(
         val previousHandSide = activeHandSide
         activeHandSide = handedness.getOrNull(originalIndices[activeHandIndex])
             ?.firstOrNull()?.categoryName().orEmpty()
+        var forceButtonRelease = false
         if (previousHandSide.isNotBlank() && activeHandSide.isNotBlank() &&
             previousHandSide != activeHandSide
         ) {
             indexCursorFilter.reset()
             thumbCursorFilter.reset()
+            pinchCursorAnchor.reset()
+            pinchRatioFilter.reset()
+            forceButtonRelease = pinchButtonController.reset() == PinchButtonController.Signal.UP
         }
 
         val pointerHandIndex = activeHandIndex
@@ -378,9 +398,9 @@ class HandGestureEngine(
             thumbCursorFilter.update(raw.first, raw.second, cursorTimeMs)
         }
 
-        // Pinching is retained only for a sustained grab/drag. Short pinches no longer click;
-        // the one-shot pointing+thumb-extension pose handles ordinary taps.
-        val pinchButtonSignal = if (allowActions) {
+        // Two short index-to-thumb contacts create one click. A single contact held
+        // continuously creates DOWN/UP for move or resize.
+        val trackedButtonSignal = if (allowActions) {
             pinchButtonController.update(
                 contact = pinchActive,
                 handPresent = true,
@@ -389,6 +409,11 @@ class HandGestureEngine(
         } else {
             pinchCursorAnchor.reset()
             pinchButtonController.reset()
+        }
+        val pinchButtonSignal = if (forceButtonRelease) {
+            PinchButtonController.Signal.UP
+        } else {
+            trackedButtonSignal
         }
 
         val sourceCategoryIndex = originalIndices[activeHandIndex]
@@ -414,6 +439,8 @@ class HandGestureEngine(
             gestureConfidenceFilter.reset()
             ""
         }
+        val gesture = stableGesture
+        val gestureConfidence = prediction?.confidence ?: 0f
         // Index-to-thumb pinch controls clicks and holds. The double-tap controller emits
         // CLICK after the second release; a single sustained contact emits DOWN/UP.
         val buttonSignal = pinchButtonSignal

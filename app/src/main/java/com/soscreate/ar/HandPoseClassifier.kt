@@ -26,10 +26,10 @@ object HandPoseClassifier {
         if (!palmWidth.isFinite() || palmWidth < 0.0001f) return null
 
         val extension = listOf(
-            fingerExtension(worldPoints, 5, 6, 8),
-            fingerExtension(worldPoints, 9, 10, 12),
-            fingerExtension(worldPoints, 13, 14, 16),
-            fingerExtension(worldPoints, 17, 18, 20)
+            fingerExtension(worldPoints, 5, 6, 7, 8),
+            fingerExtension(worldPoints, 9, 10, 11, 12),
+            fingerExtension(worldPoints, 13, 14, 15, 16),
+            fingerExtension(worldPoints, 17, 18, 19, 20)
         )
         if (extension.any { it == null }) return null
         val score = extension.map { it!!.coerceIn(0f, 1f) }
@@ -144,15 +144,25 @@ object HandPoseClassifier {
         points: List<HandPoint>,
         mcp: Int,
         pip: Int,
+        dip: Int,
         tip: Int
     ): Float? {
-        val bend = angle(points[mcp], points[pip], points[tip])
+        // Use both finger joints. Looking only at the PIP-to-tip chord can misread a
+        // curled DIP joint as a straight finger, especially when the palm is edge-on.
+        val pipAngle = angle(points[mcp], points[pip], points[dip])
+        val dipAngle = angle(points[pip], points[dip], points[tip])
         val proximal = distance(points[mcp], points[pip])
-        val distal = distance(points[pip], points[tip])
-        val pathLength = proximal + distal
-        if (!bend.isFinite() || proximal < MIN_BONE_LENGTH || distal < MIN_BONE_LENGTH) return null
+        val middle = distance(points[pip], points[dip])
+        val distal = distance(points[dip], points[tip])
+        if (!pipAngle.isFinite() || !dipAngle.isFinite() ||
+            proximal < MIN_BONE_LENGTH || middle < MIN_BONE_LENGTH || distal < MIN_BONE_LENGTH
+        ) return null
+
+        // The less straight of the two joints is the better evidence of a folded finger.
+        val conservativeBend = minOf(pipAngle, dipAngle)
+        val pathLength = proximal + middle + distal
         val straightness = distance(points[mcp], points[tip]) / pathLength.coerceAtLeast(0.0001f)
-        val angleScore = ((bend - CURLED_ANGLE_DEGREES) /
+        val angleScore = ((conservativeBend - CURLED_ANGLE_DEGREES) /
             (EXTENDED_ANGLE_DEGREES - CURLED_ANGLE_DEGREES)).coerceIn(0f, 1f)
         val lineScore = ((straightness - CURLED_STRAIGHTNESS) /
             (EXTENDED_STRAIGHTNESS - CURLED_STRAIGHTNESS)).coerceIn(0f, 1f)

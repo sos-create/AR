@@ -27,6 +27,45 @@ class HandPoseClassifierTest {
     }
 
     @Test
+    fun recognizesClosedFistAcrossThreeDimensionalHandRotations() {
+        val original = handPose(
+            index = FingerPose.CURLED,
+            middle = FingerPose.CURLED,
+            ring = FingerPose.CURLED,
+            little = FingerPose.CURLED
+        )
+        val rotations = listOf(
+            Triple(90f, 0f, 0f),
+            Triple(0f, 90f, 0f),
+            Triple(0f, 0f, 180f),
+            Triple(63f, 41f, -37f),
+            Triple(137f, -72f, 219f),
+            Triple(248f, 111f, 54f)
+        )
+        rotations.forEach { (x, y, z) ->
+            val rotated = rotate3d(original, x, y, z)
+            assertEquals(
+                "fist must remain a fist at rotation $x/$y/$z",
+                "Closed_Fist",
+                HandPoseClassifier.classify(rotated, rotated)
+            )
+        }
+    }
+
+    @Test
+    fun openPalmRemainsOpenAfterPalmRollAndTilt() {
+        val original = handPose(
+            index = FingerPose.EXTENDED,
+            middle = FingerPose.EXTENDED,
+            ring = FingerPose.EXTENDED,
+            little = FingerPose.EXTENDED
+        ).toMutableList()
+        setThumbExtended(original)
+        val rotated = rotate3d(original, 71f, -43f, 128f)
+        assertEquals("Open_Palm", HandPoseClassifier.classify(rotated, rotated))
+    }
+
+    @Test
     fun recognizesThumbUpSeparatelyFromFist() {
         val points = handPose(
             index = FingerPose.CURLED,
