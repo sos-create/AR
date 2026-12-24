@@ -113,6 +113,26 @@ class HandGestureLogicTest {
     }
 
     @Test
+    fun thumbExtensionClickRequiresTwoFramesAndDoesNotRepeatWhileHeld() {
+        val controller = ThumbExtensionClickController(enterFramesRequired = 2)
+        assertFalse(controller.update(true))
+        assertTrue(controller.update(true))
+        repeat(5) { assertFalse(controller.update(true)) }
+    }
+
+    @Test
+    fun thumbExtensionClickRearmsAfterThreeFoldedFrames() {
+        val controller = ThumbExtensionClickController(enterFramesRequired = 2, releaseFramesRequired = 3)
+        assertFalse(controller.update(true))
+        assertTrue(controller.update(true))
+        repeat(2) { assertFalse(controller.update(false)) }
+        assertFalse(controller.update(true))
+        repeat(3) { assertFalse(controller.update(false)) }
+        assertFalse(controller.update(true))
+        assertTrue(controller.update(true))
+    }
+
+    @Test
     fun documentsOnlyActionsThatAreActuallyMapped() {
         assertTrue(HandGestureLogic.describeGesture("Pointing_Up").contains("курсор"))
         assertTrue(HandGestureLogic.describeGesture("Open_Palm").contains("без действия"))
