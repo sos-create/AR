@@ -25,6 +25,7 @@ object ARTrackingRuntime {
     @Volatile private var lastPose = WorldAim(0f, 0f)
     @Volatile private var lastWorldPose: WorldCameraPose? = null
     @Volatile private var recenterRequest: (() -> Unit)? = null
+    @Volatile private var pitchTrackingRequest: ((Boolean) -> Unit)? = null
 
     fun addListener(listener: Listener) {
         listeners.addIfAbsent(listener)
@@ -44,15 +45,13 @@ object ARTrackingRuntime {
 
     fun currentWorldPose(): WorldCameraPose? = lastWorldPose
 
+    /**
+     * ARCore may still provide world rays to the hand recognizer, but the visible scene
+     * deliberately does not follow its yaw/roll or full room pose.
+     */
     fun publishWorldPose(pose: WorldCameraPose) {
-        lastWorldPose = pose
-        lastPose = pose.toAim()
-        main.post {
-            listeners.forEach {
-                it.onTrackingPose(pose.yaw, pose.pitch, pose.roll)
-                it.onTrackingWorldPose(pose)
-            }
-        }
+        lastWorldPose = null
+        lastPose = WorldAim(0f, 0f)
     }
 
     fun publishFrame(bitmap: android.graphics.Bitmap) {
@@ -80,6 +79,14 @@ object ARTrackingRuntime {
 
     fun setRecenterAction(action: (() -> Unit)?) {
         recenterRequest = action
+    }
+
+    fun setPitchTrackingAction(action: ((Boolean) -> Unit)?) {
+        pitchTrackingRequest = action
+    }
+
+    fun setKeyboardPitchTracking(enabled: Boolean) {
+        main.post { pitchTrackingRequest?.invoke(enabled) }
     }
 
     fun recenter() {
