@@ -142,6 +142,45 @@ class HandGestureLogicTest {
     }
 
     @Test
+    fun leftFistScrollStartsAtNeutralAndMovesPageDownWhenFistMovesDown() {
+        val controller = LeftFistScrollController()
+        assertEquals(0f, controller.update(fistClosed = true, palmY = 0.40f), 0.000001f)
+        val scroll = controller.update(fistClosed = true, palmY = 0.65f)
+        assertTrue("Downward fist movement should scroll the page down", scroll < 0f)
+        assertTrue(kotlin.math.abs(scroll) <= 0.0028f)
+    }
+
+    @Test
+    fun raisingLeftFistScrollsPageUp() {
+        val controller = LeftFistScrollController()
+        controller.update(fistClosed = true, palmY = 0.60f)
+        val scroll = controller.update(fistClosed = true, palmY = 0.30f)
+        assertTrue("Upward fist movement should scroll the page up", scroll > 0f)
+    }
+
+    @Test
+    fun smallLeftFistMovementInsideDeadZoneDoesNotScroll() {
+        val controller = LeftFistScrollController()
+        controller.update(fistClosed = true, palmY = 0.50f)
+        assertEquals(0f, controller.update(fistClosed = true, palmY = 0.53f), 0.000001f)
+    }
+
+    @Test
+    fun openingPalmOrLosingLeftHandStopsAndResetsScrolling() {
+        val controller = LeftFistScrollController()
+        controller.update(fistClosed = true, palmY = 0.40f)
+        assertTrue(controller.update(fistClosed = true, palmY = 0.70f) < 0f)
+
+        assertEquals(0f, controller.update(fistClosed = false, palmY = 0.70f), 0.000001f)
+        assertFalse(controller.isActive())
+        assertEquals(0f, controller.update(fistClosed = false, palmY = 0.40f), 0.000001f)
+
+        // If the left hand leaves the frame, the next clenched pose starts from a fresh neutral.
+        assertEquals(0f, controller.update(fistClosed = false, palmY = Float.NaN), 0.000001f)
+        assertEquals(0f, controller.update(fistClosed = true, palmY = 0.20f), 0.000001f)
+    }
+
+    @Test
     fun documentsOnlyActionsThatAreActuallyMapped() {
         assertTrue(HandGestureLogic.describeGesture("Pointing_Up").contains("курсор"))
         assertTrue(HandGestureLogic.describeGesture("Open_Palm").contains("без действия"))
