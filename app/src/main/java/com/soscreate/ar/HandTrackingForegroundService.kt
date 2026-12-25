@@ -87,6 +87,7 @@ class HandTrackingForegroundService : LifecycleService() {
                 onFrame = ARTrackingRuntime::publishFrame,
                 onHandInput = ARTrackingRuntime::publishInput,
                 onWorldPose = ARTrackingRuntime::publishWorldPose,
+                onWorldPoseLost = ARTrackingRuntime::clearWorldPose,
                 onStatus = ARTrackingRuntime::publishCameraStatus,
                 onGestureStatus = ARTrackingRuntime::publishGestureStatus,
                 onError = { message ->
