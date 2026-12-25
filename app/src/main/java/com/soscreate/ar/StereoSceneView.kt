@@ -494,6 +494,10 @@ class StereoSceneView(
     private var panelGrabStartWorldAnchor: FloatArray? = null
     private var panelGrabWorldPlaneYaw = 0f
     private var panelGrabWorldPlanePitch = 0f
+    private var keyboardGrabStartWorldHit: FloatArray? = null
+    private var keyboardGrabStartWorldAnchor: FloatArray? = null
+    private var keyboardGrabWorldPlaneYaw = 0f
+    private var keyboardGrabWorldPlanePitch = 0f
     private var panelGrabStartRadius = 1f
     private var panelGrabStartScale = 1f
 
@@ -908,6 +912,8 @@ class StereoSceneView(
         panelGrabLastWorldAim = null
         panelGrabStartWorldHit = null
         panelGrabStartWorldAnchor = null
+        keyboardGrabStartWorldHit = null
+        keyboardGrabStartWorldAnchor = null
     }
 
     private fun beginPanelGrab(x: Float, y: Float) {
@@ -925,6 +931,23 @@ class StereoSceneView(
                 KeyboardGrabMode.RESIZE
             } else {
                 KeyboardGrabMode.MOVE
+            }
+            keyboardGrabStartWorldHit = null
+            keyboardGrabStartWorldAnchor = null
+            if (keyboardGrabMode == KeyboardGrabMode.MOVE &&
+                keyboard.worldAnchored && pointerWorldRay != null
+            ) {
+                val anchor = floatArrayOf(keyboard.anchorX, keyboard.anchorY, keyboard.anchorZ)
+                val hit = SpatialWindowRaycaster.intersectWorldPlane(
+                    pointerWorldRay!!, anchor[0], anchor[1], anchor[2],
+                    keyboard.anchorYaw, keyboard.anchorPitch
+                )
+                if (hit != null) {
+                    keyboardGrabStartWorldHit = hit
+                    keyboardGrabStartWorldAnchor = anchor
+                    keyboardGrabWorldPlaneYaw = keyboard.anchorYaw
+                    keyboardGrabWorldPlanePitch = keyboard.anchorPitch
+                }
             }
             state.independentlyPositioned = true
             panelGrabMode = PanelGrabMode.NONE
@@ -1006,11 +1029,29 @@ class StereoSceneView(
             }
             when (keyboardGrabMode) {
                 KeyboardGrabMode.MOVE -> {
-                    state.anchorYaw = SpatialWindowGeometry.shortestAngle(
-                        state.anchorYaw + (x - panelGrabLastX) * 105f
-                    )
-                    state.anchorPitch = (state.anchorPitch - (y - panelGrabLastY) * 82f)
-                        .coerceIn(-38f, 38f)
+                    val startHit = keyboardGrabStartWorldHit
+                    val startAnchor = keyboardGrabStartWorldAnchor
+                    val currentRay = pointerWorldRay
+                    val currentHit = if (startAnchor != null && currentRay != null) {
+                        SpatialWindowRaycaster.intersectWorldPlane(
+                            currentRay, startAnchor[0], startAnchor[1], startAnchor[2],
+                            keyboardGrabWorldPlaneYaw, keyboardGrabWorldPlanePitch
+                        )
+                    } else null
+                    if (startHit != null && startAnchor != null) {
+                        if (currentHit != null) {
+                            state.anchorX = startAnchor[0] + currentHit[0] - startHit[0]
+                            state.anchorY = startAnchor[1] + currentHit[1] - startHit[1]
+                            state.anchorZ = startAnchor[2] + currentHit[2] - startHit[2]
+                            state.worldAnchored = true
+                        }
+                    } else {
+                        state.anchorYaw = SpatialWindowGeometry.shortestAngle(
+                            state.anchorYaw + (x - panelGrabLastX) * 105f
+                        )
+                        state.anchorPitch = (state.anchorPitch - (y - panelGrabLastY) * 82f)
+                            .coerceIn(-38f, 38f)
+                    }
                     state.independentlyPositioned = true
                 }
                 KeyboardGrabMode.RESIZE -> {
