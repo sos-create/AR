@@ -6,7 +6,7 @@ This document describes the behaviour implemented by the Android app. It is an a
 
 1. The rear phone camera supplies frames to MediaPipe Gesture Recognizer in VIDEO mode. The app asks it to track at most two hands and uses 0.45 for hand-detection, hand-presence, and tracking confidence thresholds.
 2. MediaPipe returns, per detected hand, 21 image landmarks, 21 world landmarks, a left/right label, and a list of gesture categories with scores. Image landmarks are normalized to the frame; world landmarks are expressed in metres around the hand's geometric centre.
-3. The app first matches detected hands against the locally stored owner-hand profile. Only matching owner hands can control the interface.
+3. A saved owner-hand profile is optional. With no profile, all detected hands can control the interface immediately. If a profile exists, matching hands are preferred; an unmatched/stale profile must not disable tracking, and a hand on the unprofiled side remains available for two-hand gestures.
 4. For pose recognition, the app uses 3D landmark geometry when it is valid. The built-in MediaPipe gesture category is a fallback. A confident built-in `Thumb_Down` label takes priority over the geometric thumb-extension rule, because geometry alone cannot tell whether an extended thumb points upward or downward.
 5. The pointer follows the index fingertip. A separate pinch/contact state machine turns hand motion into click and drag events.
 
