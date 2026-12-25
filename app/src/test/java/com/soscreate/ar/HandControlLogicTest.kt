@@ -6,10 +6,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HandControlLogicTest {
-    @Test fun onePinchCreatesOneClick() {
+    @Test fun oneTapDoesNotClickButTwoTapsDo() {
         val c=PinchButtonController()
-        assertEquals(PinchButtonController.Signal.NONE,c.update(true,true,0L))
-        assertEquals(PinchButtonController.Signal.CLICK,c.update(false,true,90L))
+        c.update(true,true,100L)
+        assertEquals(PinchButtonController.Signal.NONE,c.update(false,true,180L))
+        c.update(true,true,260L)
+        assertEquals(PinchButtonController.Signal.CLICK,c.update(false,true,340L))
     }
     @Test fun continuousPinchCreatesDragNotRepeatedClicks() {
         val c=PinchButtonController()

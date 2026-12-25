@@ -10,10 +10,10 @@ class PinchRatioFilterTest {
         assertFalse(filter.update(0.28f))
         assertTrue(filter.update(0.28f))
     }
-    @Test fun firmContactRequiresTwoConsecutiveFrames() {
+    @Test fun firmContactIsRecognizedOnTheFirstFrame() {
         val filter=PinchRatioFilter()
-        assertFalse(filter.update(0.10f))
         assertTrue(filter.update(0.10f))
+        assertTrue(filter.isActive())
     }
     @Test fun clearSeparationReleasesImmediately() {
         val filter=PinchRatioFilter()
@@ -30,14 +30,13 @@ class PinchRatioFilterTest {
     @Test fun repeatedPinchesRearmAfterRelease() {
         val filter=PinchRatioFilter()
         repeat(5) {
-            assertFalse(filter.update(0.18f))
             assertTrue(filter.update(0.18f))
             assertFalse(filter.update(0.50f))
         }
     }
     @Test fun valuesOutsideEnterRangeDoNotStartContact() {
         val filter=PinchRatioFilter()
-        repeat(5){assertFalse(filter.update(0.34f))}
+        repeat(5){assertFalse(filter.update(0.36f))}
         assertFalse(filter.isActive())
     }
 }

@@ -72,12 +72,10 @@ class HandGestureEngine(
     private val pinchRatioFilter = PinchRatioFilter()
     private val pinchButtonController = PinchButtonController()
     private val palmGrabLatch = StablePoseLatch(2, 2)
-    private val pokeDetector = IndexPokeDetector()
     private val quickMenuHoldDetector = QuickMenuHoldDetector(900L, 120L)
     private val pointerSelector = HandPointerSelector()
     private val handSmoothers = HashMap<String, HandLandmarkSmoother>()
     private var palmPinchWasActive = false
-    private var lastTwoHandSpread: Float? = null
 
     private var calibrationActive = ARSettings.isOwnerHandCalibrationRequested(appContext)
     private var calibrationFrames = 0
@@ -377,7 +375,6 @@ class HandGestureEngine(
             pinchCursorAnchor.reset()
             pinchRatioFilter.reset()
             palmGrabLatch.reset()
-            pokeDetector.reset()
             palmPinchWasActive = false
             handSmoothers.clear()
             forceRelease = pinchButtonController.reset() == PinchButtonController.Signal.UP
@@ -460,22 +457,6 @@ class HandGestureEngine(
         }
         val buttonSignal = if (forceRelease) PinchButtonController.Signal.UP else trackedSignal
 
-        // Direct poke uses the index fingertip's depth relative to the index knuckle.
-        val indexProtrusion = if (pointerWorld.size >= 21) {
-            val dx = pointerWorld[5].x - pointerWorld[17].x
-            val dy = pointerWorld[5].y - pointerWorld[17].y
-            val dz = pointerWorld[5].z - pointerWorld[17].z
-            val palmWidth = kotlin.math.sqrt(dx * dx + dy * dy + dz * dz).coerceAtLeast(0.0001f)
-            (pointerWorld[5].z - pointerWorld[8].z) / palmWidth
-        } else null
-        val isPointing = categoryName == "Pointing_Up" && categoryScore >= 0.58f
-        val pokePressed = if (allowActions && !pinchActive && !palmGrab && !palmPinch) {
-            pokeDetector.update(isPointing, indexProtrusion)
-        } else {
-            pokeDetector.reset()
-            false
-        }
-
         val cursor = pinchCursorAnchor.resolve(
             indexCursor = indexCursor,
             thumbCursor = thumbCursor,
@@ -498,22 +479,8 @@ class HandGestureEngine(
             )
         }
 
-        val twoHandSpread = if (hands.size >= 2 && allowActions) {
-            val wristA = imageHands[0].firstOrNull()
-            val wristB = imageHands[1].firstOrNull()
-            if (wristA != null && wristB != null) {
-                val dx = (wristA.x - wristB.x) * bitmap.width
-                val dy = (wristA.y - wristB.y) * bitmap.height
-                val raw = (hypot(dx, dy) / min(bitmap.width, bitmap.height).toFloat())
-                    .coerceIn(0.05f, 2.0f)
-                (lastTwoHandSpread?.let { it + (raw - it) * 0.42f } ?: raw).also {
-                    lastTwoHandSpread = it
-                }
-            } else null
-        } else {
-            lastTwoHandSpread = null
-            null
-        }
+        // A second detected hand no longer triggers automatic panel-size changes.
+        val twoHandSpread: Float? = null
 
         val debugLandmarks = imageHands.take(2).map { hand ->
             hand.map { point ->
@@ -529,7 +496,6 @@ class HandGestureEngine(
             pinchButtonController.isHeld -> "PINCH_DRAG"
             palmGrab -> "PALM_GRAB"
             pinchActive -> "PINCH"
-            pokePressed -> "POKE"
             hands.size >= 2 -> "TWO_HAND"
             else -> "RAY"
         }
@@ -543,7 +509,7 @@ class HandGestureEngine(
                 quickMenuProgress = if (allowActions) quickMenuHoldDetector.progress(nowMs) else 0f,
                 worldYaw = worldAim?.yaw, worldPitch = worldAim?.pitch,
                 capturedAtMs = capturedAtMs, handSide = activeHandSide,
-                worldRay = worldRay, pokePressed = pokePressed
+                worldRay = worldRay
             )
         )
     }
@@ -559,9 +525,7 @@ class HandGestureEngine(
         handSmoothers.values.forEach{it.reset()}
         handSmoothers.clear()
         palmGrabLatch.reset()
-        pokeDetector.reset()
         palmPinchWasActive=false
-        lastTwoHandSpread=null
         quickMenuHoldDetector.reset()
         val signal=pinchButtonController.update(false,false,SystemClock.elapsedRealtime())
         onInput(HandInput(
@@ -589,7 +553,6 @@ class HandGestureEngine(
         pinchButtonController.reset()
         pinchRatioFilter.reset()
         palmGrabLatch.reset()
-        pokeDetector.reset()
         quickMenuHoldDetector.reset()
         handSmoothers.clear()
         palmPinchWasActive = false

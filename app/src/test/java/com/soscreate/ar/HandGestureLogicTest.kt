@@ -33,13 +33,13 @@ class HandGestureLogicTest {
     }
     @Test fun pinchCanRearmAfterRelease(){
         val f=PinchRatioFilter()
-        assertFalse(f.update(0.18f));assertTrue(f.update(0.18f));assertFalse(f.update(0.60f))
-        assertFalse(f.update(0.18f));assertTrue(f.update(0.18f))
+        assertTrue(f.update(0.18f));assertTrue(f.isActive())
+        assertFalse(f.update(0.60f));assertFalse(f.isActive())
+        assertTrue(f.update(0.18f));assertTrue(f.isActive())
     }
     @Test fun describesOnlyCurrentVrInteractions(){
-        assertTrue(HandGestureLogic.describeGesture("PINCH").contains("выбор"))
+        assertTrue(HandGestureLogic.describeGesture("PINCH").contains("нажатие"))
         assertTrue(HandGestureLogic.describeGesture("PINCH_DRAG").contains("перетаскивание"))
-        assertTrue(HandGestureLogic.describeGesture("POKE").contains("касание"))
         assertTrue(HandGestureLogic.describeGesture("PALM_GRAB").contains("захват"))
         assertTrue(HandGestureLogic.describeGesture("PALM_PINCH").contains("меню"))
         assertTrue(HandGestureLogic.describeGesture("RAY").contains("луч"))

@@ -32,6 +32,7 @@ object SpatialPanelController {
 
     private val main = Handler(Looper.getMainLooper())
     private val panels = LinkedHashMap<Int, RuntimePanel>()
+    private val pendingPoseSaves = HashMap<Int, Runnable>()
     private val frameListeners = CopyOnWriteArrayList<(List<VrSpatialWindow>) -> Unit>()
     @Volatile private var focusedDisplayId: Int? = null
     private var imageThread: HandlerThread? = null
@@ -253,27 +254,41 @@ object SpatialPanelController {
 
     fun updatePose(displayId: Int, yaw: Float, pitch: Float, scale: Float, headLocked: Boolean,
         anchorX: Float = Float.NaN, anchorY: Float = Float.NaN, anchorZ: Float = Float.NaN) {
-        val runtime = synchronized(panels) { panels[displayId] } ?: return
-        runtime.window.anchorYaw = yaw
-        runtime.window.anchorPitch = SpatialAnchorLogic.clampAnchorPitch(pitch)
-        runtime.window.scale = scale.coerceIn(0.55f, 1.6f)
-        runtime.window.headLocked = headLocked
-        if (anchorX.isFinite() && anchorY.isFinite() && anchorZ.isFinite() && !headLocked) {
-            runtime.window.anchorX = anchorX
-            runtime.window.anchorY = anchorY
-            runtime.window.anchorZ = anchorZ
-            runtime.window.worldAnchored = true
-        } else {
-            runtime.window.worldAnchored = false
-            runtime.window.anchorX = Float.NaN
-            runtime.window.anchorY = Float.NaN
-            runtime.window.anchorZ = Float.NaN
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            main.post { updatePose(displayId,yaw,pitch,scale,headLocked,anchorX,anchorY,anchorZ) }
+            return
         }
-        context?.getSharedPreferences("spatial_window_poses", Context.MODE_PRIVATE)
-            ?.edit()
-            ?.putString("pose_" + runtime.window.packageName, "$yaw,${runtime.window.anchorPitch},${runtime.window.scale},$headLocked")
+        val runtime = synchronized(panels) { panels[displayId] } ?: return
+        runtime.window.anchorYaw=yaw
+        runtime.window.anchorPitch=SpatialAnchorLogic.clampAnchorPitch(pitch)
+        runtime.window.scale=scale.coerceIn(0.55f,1.6f)
+        runtime.window.headLocked=headLocked
+        if(anchorX.isFinite()&&anchorY.isFinite()&&anchorZ.isFinite()&&!headLocked){
+            runtime.window.anchorX=anchorX;runtime.window.anchorY=anchorY;runtime.window.anchorZ=anchorZ
+            runtime.window.worldAnchored=true
+        }else{
+            runtime.window.worldAnchored=false
+            runtime.window.anchorX=Float.NaN;runtime.window.anchorY=Float.NaN;runtime.window.anchorZ=Float.NaN
+        }
+        schedulePoseSave(runtime)
+    }
+
+    private fun schedulePoseSave(runtime: RuntimePanel) {
+        val id=runtime.window.displayId
+        pendingPoseSaves.remove(id)?.let(main::removeCallbacks)
+        val task=Runnable {
+            if(synchronized(panels){panels[id]===runtime}) persistPose(runtime)
+            pendingPoseSaves.remove(id)
+        }
+        pendingPoseSaves[id]=task
+        main.postDelayed(task,350L)
+    }
+
+    private fun persistPose(runtime: RuntimePanel) {
+        val w=runtime.window
+        context?.getSharedPreferences("spatial_window_poses",Context.MODE_PRIVATE)?.edit()
+            ?.putString("pose_"+w.packageName,w.anchorYaw.toString()+","+w.anchorPitch+","+w.scale+","+w.headLocked)
             ?.apply()
-        publish()
     }
 
     fun focusDisplay(displayId: Int, onResult: ((String?) -> Unit)? = null) {
@@ -339,6 +354,10 @@ object SpatialPanelController {
 
     fun closeWindow(displayId: Int) {
         val runtime = synchronized(panels) { panels.remove(displayId) } ?: return
+        pendingPoseSaves.remove(displayId)?.let { task ->
+            main.removeCallbacks(task)
+            persistPose(runtime)
+        }
         runtime.reader.setOnImageAvailableListener(null, null)
         runCatching { runtime.bridge.releaseDisplay(displayId) }
         runCatching { runtime.reader.close() }

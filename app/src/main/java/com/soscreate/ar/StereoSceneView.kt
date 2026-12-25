@@ -151,6 +151,9 @@ class StereoSceneView(
     private val headPitchGate = HeadPitchGate()
     private var keyboardPitchTrackingActive = false
     private var worldCameraPose: WorldCameraPose? = null
+    private var sensorYawOffset = 0f
+    private var sensorPitchOffset = 0f
+    private var sensorRollOffset = 0f
     private var pointerWorldRay: WorldRay? = null
     private var browserAnchorX = Float.NaN
     private var browserAnchorY = Float.NaN
@@ -164,7 +167,6 @@ class StereoSceneView(
     private val worldAimFilters = HashMap<String, AngularAimFilter>()
     private var activeAimHandSide = ""
     private var lastGesture = ""
-    private var lastSpread: Float? = null
     private var wasPinching = false
     private var lastHandX = 0f
     private var lastHandY = 0f
@@ -317,8 +319,6 @@ class StereoSceneView(
     fun currentWorldCameraPose(): WorldCameraPose? = worldCameraPose
 
     fun setWorldCameraPose(pose: WorldCameraPose?) {
-        // ARCore's camera pose is the room coordinate frame. Keeping it intact means
-        // room-anchored panels stay at their real position as the phone moves.
         worldCameraPose = pose
         if (pose != null) {
             rawHeadPitch = pose.pitch
@@ -326,11 +326,7 @@ class StereoSceneView(
             pitch = pose.pitch
             roll = pose.roll
         } else {
-            yaw = 0f
-            roll = 0f
-            pitch = if (keyboardPitchTrackingActive) {
-                headPitchGate.output(rawHeadPitch, ARSettings.keyboardPitchSensitivity(context))
-            } else 0f
+            rawHeadPitch = pitch
         }
         postInvalidateOnAnimation()
     }
@@ -381,14 +377,23 @@ class StereoSceneView(
     }
 
     fun setHeadPose(newYaw: Float, newPitch: Float, newRoll: Float) {
+        // ARCore and the phone IMU may have different yaw origins. Align the first IMU
+        // sample with the last ARCore pose instead of snapping all world windows to zero.
+        if (worldCameraPose != null) {
+            sensorYawOffset = SpatialWindowGeometry.shortestAngle(yaw - newYaw)
+            sensorPitchOffset = pitch - newPitch
+            sensorRollOffset = roll - newRoll
+        }
         worldCameraPose = null
-        rawHeadPitch = newPitch
-        // Full inertial 3DoF orientation remains available if ARCore room tracking drops.
-        yaw = newYaw
-        roll = newRoll
+        val alignedYaw = SpatialWindowGeometry.shortestAngle(newYaw + sensorYawOffset)
+        val alignedPitch = newPitch + sensorPitchOffset
+        val alignedRoll = newRoll + sensorRollOffset
+        rawHeadPitch = alignedPitch
+        yaw = alignedYaw
+        roll = alignedRoll
         pitch = if (keyboardPitchTrackingActive) {
             headPitchGate.output(rawHeadPitch, ARSettings.keyboardPitchSensitivity(context))
-        } else newPitch
+        } else alignedPitch
         postInvalidateOnAnimation()
     }
 
@@ -500,6 +505,8 @@ class StereoSceneView(
     private var keyboardGrabWorldPlanePitch = 0f
     private var panelGrabStartRadius = 1f
     private var panelGrabStartScale = 1f
+    private val panelGrabSmoother = SpatialDragSmoother()
+    private val keyboardGrabSmoother = SpatialDragSmoother()
 
     fun onHandInput(input: HandInput) {
         pointerX = input.x
@@ -520,12 +527,26 @@ class StereoSceneView(
         // Keep the capture-time spatial ray produced by the hand tracker. ARCore rays
         // include camera translation and are required to hit room-anchored windows;
         // the angle-only aim remains the fallback for sensor-only 3DoF tracking.
-        pointerWorldRay = input.worldRay
-        pointerWorldAim = when {
-            input.worldYaw != null && input.worldPitch != null ->
-                WorldAim(input.worldYaw, input.worldPitch)
+        val rawAim = when {
+            input.worldYaw != null && input.worldPitch != null -> WorldAim(input.worldYaw, input.worldPitch)
             input.worldRay != null -> input.worldRay.toAim()
             else -> null
+        }
+        val aimTimeMs = input.capturedAtMs.takeIf { it > 0L } ?: android.os.SystemClock.elapsedRealtime()
+        pointerWorldAim = rawAim?.let { aim ->
+            worldAimFilters.getOrPut("pointer") {
+                AngularAimFilter(
+                    minCutoffHz = 3.0f,
+                    beta = 1.15f,
+                    derivativeCutoffHz = 2.2f,
+                    speedFloorDegreesPerSecond = 2.5f,
+                    deadZoneDegrees = 0.16f,
+                    outlierJumpDegrees = 32f
+                )
+            }.filter(aim, aimTimeMs)
+        }
+        pointerWorldRay = input.worldRay?.let { ray ->
+            pointerWorldAim?.let { ray.withAim(it) } ?: ray
         }
         if (input.handCount == 0) {
             worldAimFilters.values.forEach { it.reset() }
@@ -543,7 +564,7 @@ class StereoSceneView(
         gestureConfidence = input.confidence
         detectedLandmarks = input.landmarks
         pinchDetected = input.pinch
-        twoHandsDetected = input.twoHandSpread != null && input.handCount >= 2
+        twoHandsDetected = input.handCount >= 2
 
         if (input.handCount == 0) {
             // A lost owner hand must never leave a virtual touch held down.
@@ -555,39 +576,10 @@ class StereoSceneView(
             panelGrabMode = PanelGrabMode.NONE
             wasPinching = false
             thumbContactActive = false
+            panelGrabSmoother.reset(android.os.SystemClock.elapsedRealtime())
+            keyboardGrabSmoother.reset(android.os.SystemClock.elapsedRealtime())
         }
 
-        if (sceneKind == SceneKind.SPACE && input.twoHandSpread != null) {
-            val previous = lastSpread
-            if (previous != null && previous > 0.01f) {
-                val ratio = (input.twoHandSpread / previous).coerceIn(0.90f, 1.10f)
-                val keyboardHit = findSpatialKeyboardHit()
-                val keyboardState = spatialKeyboard
-                if (keyboardHit != null && keyboardState != null) {
-                    keyboardState.scale = (keyboardState.scale * ratio).coerceIn(0.65f, 1.80f)
-                    keyboardState.independentlyPositioned = true
-                } else {
-                    val grabbed = grabbedSpatialWindowId?.let { id -> spatialWindows.firstOrNull { it.displayId == id } }
-                    val target = grabbed ?: findSpatialWindowHit(pointerX, pointerY)?.window
-                    if (target != null) {
-                        val nextScale = (target.scale * ratio).coerceIn(0.55f, 1.6f)
-                        onSpatialWindowPoseChanged?.invoke(
-                            target.displayId, target.anchorYaw, target.anchorPitch, nextScale, target.headLocked,
-                            if (target.worldAnchored) target.anchorX else Float.NaN,
-                            if (target.worldAnchored) target.anchorY else Float.NaN,
-                            if (target.worldAnchored) target.anchorZ else Float.NaN
-                        )
-                    } else if (panelFrame != null) {
-                        panelScale = (panelScale * ratio).coerceIn(0.58f, 1.65f)
-                    }
-                }
-            }
-            lastSpread = input.twoHandSpread
-        } else {
-            lastSpread = null
-        }
-
-        if (input.pokePressed) dispatchPanelTap(input.x, input.y)
         when (input.buttonSignal) {
             "CLICK" -> dispatchPanelTap(input.x, input.y)
             "DOWN" -> if (sceneKind == SceneKind.SPACE && !quickMenuVisible) beginPanelGrab(input.x, input.y)
@@ -896,6 +888,31 @@ class StereoSceneView(
         panelGrabStartWorldAnchor = null
         keyboardGrabStartWorldHit = null
         keyboardGrabStartWorldAnchor = null
+        panelGrabSmoother.reset(android.os.SystemClock.elapsedRealtime())
+        keyboardGrabSmoother.reset(android.os.SystemClock.elapsedRealtime())
+    }
+
+    private fun syncDependentKeyboardAnchor(parent: VrSpatialWindow) {
+        val state = spatialKeyboard ?: return
+        if (state.displayId != parent.displayId || state.independentlyPositioned) return
+        state.anchorYaw = parent.anchorYaw
+        state.headLocked = parent.headLocked
+        val position = if (parent.worldAnchored && !parent.headLocked) {
+            SpatialKeyboardAnchor.below(parent)
+        } else null
+        if (position != null) {
+            state.anchorPitch = parent.anchorPitch
+            state.worldAnchored = true
+            state.anchorX = position[0]
+            state.anchorY = position[1]
+            state.anchorZ = position[2]
+        } else {
+            state.anchorPitch = SpatialAnchorLogic.clampAnchorPitch(parent.anchorPitch - KEYBOARD_PITCH_OFFSET)
+            state.worldAnchored = false
+            state.anchorX = Float.NaN
+            state.anchorY = Float.NaN
+            state.anchorZ = Float.NaN
+        }
     }
 
     private fun beginPanelGrab(x: Float, y: Float) {
@@ -929,7 +946,12 @@ class StereoSceneView(
                     keyboardGrabStartWorldAnchor = anchor
                     keyboardGrabWorldPlaneYaw = keyboard.anchorYaw
                     keyboardGrabWorldPlanePitch = keyboard.anchorPitch
+                    keyboardGrabSmoother.reset(android.os.SystemClock.elapsedRealtime())
+                } else {
+                    keyboardGrabMode = KeyboardGrabMode.NONE
                 }
+            } else if (keyboardGrabMode == KeyboardGrabMode.MOVE) {
+                keyboardGrabSmoother.reset(android.os.SystemClock.elapsedRealtime())
             }
             state.independentlyPositioned = true
             panelGrabMode = PanelGrabMode.NONE
@@ -973,6 +995,23 @@ class StereoSceneView(
                 spatialHit.x >= 0.86f && spatialHit.y >= 0.82f -> SpatialGrabMode.RESIZE
                 spatialHit.y <= 0.14f -> SpatialGrabMode.MOVE
                 else -> SpatialGrabMode.TOUCH
+            }
+            if (spatialGrabMode == SpatialGrabMode.MOVE) {
+                if (window.worldAnchored && pointerWorldRay != null && panelGrabStartWorldHit == null) {
+                    spatialGrabMode = SpatialGrabMode.NONE
+                } else {
+                    panelGrabSmoother.reset(android.os.SystemClock.elapsedRealtime())
+                }
+            }
+            if (spatialGrabMode == SpatialGrabMode.RESIZE) {
+                val eye = eyeRect(true)
+                val rect = spatialRect(window, eye, true)
+                val px = eye.left + eye.width() * x.coerceIn(0f, 1f)
+                val py = eye.top + eye.height() * y.coerceIn(0f, 1f)
+                panelGrabStartScale = window.scale
+                panelGrabStartRadius = kotlin.math.hypot(
+                    px - rect.centerX, py - rect.centerY
+                ).coerceAtLeast(dp(10f))
             }
             if (spatialGrabMode == SpatialGrabMode.TOUCH) {
                 spatialTouchDisplayId = window.displayId
@@ -1029,13 +1068,19 @@ class StereoSceneView(
                         )
                     } else null
                     if (startHit != null && startAnchor != null) {
-                        if (currentHit != null) {
-                            state.anchorX = startAnchor[0] + currentHit[0] - startHit[0]
-                            state.anchorY = startAnchor[1] + currentHit[1] - startHit[1]
-                            state.anchorZ = startAnchor[2] + currentHit[2] - startHit[2]
+                        if (currentRay != null && currentHit != null) {
+                            val offset = keyboardGrabSmoother.update(
+                                currentHit[0] - startHit[0],
+                                currentHit[1] - startHit[1],
+                                currentHit[2] - startHit[2],
+                                android.os.SystemClock.elapsedRealtime()
+                            )
+                            state.anchorX = startAnchor[0] + offset.x
+                            state.anchorY = startAnchor[1] + offset.y
+                            state.anchorZ = startAnchor[2] + offset.z
                             state.worldAnchored = true
                         }
-                    } else {
+                    } else if (!state.worldAnchored) {
                         state.anchorYaw = SpatialWindowGeometry.shortestAngle(
                             state.anchorYaw + (x - panelGrabLastX) * 105f
                         )
@@ -1085,52 +1130,55 @@ class StereoSceneView(
                         )
                     } else null
                     if (startHit != null && startAnchor != null) {
-                        // Translate the window by the hand's movement on the original grab plane.
-                        // Keeping the initial plane fixed prevents cumulative drift while the
-                        // window itself follows the hand. A temporarily invalid ray is ignored,
-                        // rather than falling back to angular motion and causing a sudden jump.
-                        if (currentPlaneHit != null) {
+                        // Keep the grab plane fixed; ignore missing rays and smooth valid offsets.
+                        if (currentRay != null && currentPlaneHit != null) {
+                            val offset = panelGrabSmoother.update(
+                                currentPlaneHit[0] - startHit[0],
+                                currentPlaneHit[1] - startHit[1],
+                                currentPlaneHit[2] - startHit[2],
+                                android.os.SystemClock.elapsedRealtime()
+                            )
                             onSpatialWindowPoseChanged?.invoke(
                                 window.displayId, window.anchorYaw, window.anchorPitch, window.scale,
                                 window.headLocked,
-                                startAnchor[0] + currentPlaneHit[0] - startHit[0],
-                                startAnchor[1] + currentPlaneHit[1] - startHit[1],
-                                startAnchor[2] + currentPlaneHit[2] - startHit[2]
+                                startAnchor[0] + offset.x,
+                                startAnchor[1] + offset.y,
+                                startAnchor[2] + offset.z
                             )
+                            syncDependentKeyboardAnchor(window)
                         }
-                    } else {
+                    } else if (currentRay == null || !window.worldAnchored) {
                         val previousAim = panelGrabLastWorldAim
-                    val currentAim = pointerWorldAim
-                    val yawDelta = if (previousAim != null && currentAim != null) {
-                        SpatialWindowGeometry.shortestAngle(currentAim.yaw - previousAim.yaw)
-                    } else (x - panelGrabLastX) * 112f
-                    val pitchDelta = if (previousAim != null && currentAim != null) {
-                        currentAim.pitch - previousAim.pitch
-                    } else -(y - panelGrabLastY) * 82f
-                    val nextYaw = SpatialWindowGeometry.shortestAngle(window.anchorYaw + yawDelta)
-                    val nextPitch = (window.anchorPitch + pitchDelta).coerceIn(-38f, 38f)
-                    val position = if (window.headLocked) null
-                        else worldAnchorPoint(nextYaw, nextPitch, window.distance)
-                    onSpatialWindowPoseChanged?.invoke(
-                        window.displayId, nextYaw, nextPitch, window.scale, window.headLocked,
-                        position?.get(0) ?: if (window.worldAnchored) window.anchorX else Float.NaN,
-                        position?.get(1) ?: if (window.worldAnchored) window.anchorY else Float.NaN,
-                        position?.get(2) ?: if (window.worldAnchored) window.anchorZ else Float.NaN
-                    )
+                        val currentAim = pointerWorldAim
+                        val yawDelta = if (previousAim != null && currentAim != null) {
+                            SpatialWindowGeometry.shortestAngle(currentAim.yaw - previousAim.yaw)
+                        } else (x - panelGrabLastX) * 112f
+                        val pitchDelta = if (previousAim != null && currentAim != null) {
+                            currentAim.pitch - previousAim.pitch
+                        } else -(y - panelGrabLastY) * 82f
+                        val nextYaw = SpatialWindowGeometry.shortestAngle(window.anchorYaw + yawDelta)
+                        val nextPitch = (window.anchorPitch + pitchDelta).coerceIn(-38f, 38f)
+                        onSpatialWindowPoseChanged?.invoke(
+                            window.displayId, nextYaw, nextPitch, window.scale, window.headLocked,
+                            Float.NaN, Float.NaN, Float.NaN
+                        )
+                        syncDependentKeyboardAnchor(window)
                     }
                 }
                 SpatialGrabMode.RESIZE -> {
-                    val yawDelta = panelGrabLastWorldAim?.let { previous ->
-                        pointerWorldAim?.let { SpatialWindowGeometry.shortestAngle(it.yaw - previous.yaw) }
-                    } ?: ((x - panelGrabLastX) * 0.9f)
-                    val nextScale = (window.scale * (1f + yawDelta * 0.045f))
-                        .coerceIn(0.55f, 1.6f)
+                    val eye = eyeRect(true)
+                    val rect = spatialRect(window, eye, true)
+                    val px = eye.left + eye.width() * x.coerceIn(0f, 1f)
+                    val py = eye.top + eye.height() * y.coerceIn(0f, 1f)
+                    val radius = kotlin.math.hypot(px - rect.centerX, py - rect.centerY).coerceAtLeast(dp(8f))
+                    val nextScale = (panelGrabStartScale * radius / panelGrabStartRadius).coerceIn(0.55f, 1.6f)
                     onSpatialWindowPoseChanged?.invoke(
                         window.displayId, window.anchorYaw, window.anchorPitch, nextScale, window.headLocked,
                         if (window.worldAnchored) window.anchorX else Float.NaN,
                         if (window.worldAnchored) window.anchorY else Float.NaN,
                         if (window.worldAnchored) window.anchorZ else Float.NaN
                     )
+                    syncDependentKeyboardAnchor(window)
                 }
                 SpatialGrabMode.TOUCH -> {
                     findSpatialWindowHit(x, y)?.takeIf { it.window.displayId == grabbedId }?.let { hit ->
@@ -1230,7 +1278,7 @@ class StereoSceneView(
         }
         val modeLabel = when {
             pinchDetected -> "щипок: перемещение"
-            twoHandsDetected -> "две руки: масштаб"
+            twoHandsDetected -> "две руки обнаружены"
             else -> ""
         }
         val handLabel = if (detectedHandCount == 0) {
