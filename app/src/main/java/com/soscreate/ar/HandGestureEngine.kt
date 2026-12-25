@@ -173,24 +173,10 @@ class HandGestureEngine(
                 publishNoHands()
                 return
             }
-            // Gestures are disabled while a new owner profile is being collected.
-            if (calibrationActive) {
-                publishNoHands()
-                return
-            }
             val ownerProfiles = mapOf(
                 "Left" to ARSettings.ownerHandProfile(appContext, "Left"),
                 "Right" to ARSettings.ownerHandProfile(appContext, "Right")
             )
-            if (ownerProfiles.values.none { it != null }) {
-                publishNoHands()
-                val now = SystemClock.elapsedRealtime()
-                if (now - lastOwnerStatusAt >= 2_500L) {
-                    lastOwnerStatusAt = now
-                    onStatus("Сначала открой настройки и нажми «Калибровать мои руки». До калибровки жесты отключены, чужие руки не принимаются.")
-                }
-                return
-            }
             val labels = rawHands.indices.map { index ->
                 handedness.getOrNull(index)?.firstOrNull()
                     ?.takeIf { it.score() >= 0.20f }
@@ -217,7 +203,7 @@ class HandGestureEngine(
             val activeWristTracks = lastOwnerWristBySide.filter { (side, _) ->
                 processedFrameIndex - (lastOwnerWristFrameBySide[side] ?: Long.MIN_VALUE) <= 15L
             }
-            val actionIndices = OwnerHandSelection.matchingIndices(
+            val actionIndices = OwnerHandSelection.selectIndices(
                 handednessLabels = labels,
                 candidateFingerprints = fingerprints,
                 ownerProfiles = ownerProfiles,
@@ -237,12 +223,29 @@ class HandGestureEngine(
             }
             if (actionIndices.isEmpty()) {
                 publishNoHands()
+                return
+            }
+            if (calibrationActive) {
+                // Keep the live skeleton visible during calibration, but do not trigger UI actions.
+                publishHands(
+                    bitmap = bitmap,
+                    allHands = rawHands,
+                    hands = actionIndices.map { rawHands[it] },
+                    categories = rawCategories,
+                    handedness = handedness,
+                    worldHands = worldHands,
+                    originalIndices = actionIndices,
+                    allowActions = false,
+                    capturedAtMs = capturedAtMs
+                )
+                return
+            }
+            if (ownerProfiles.values.none { it != null }) {
                 val now = SystemClock.elapsedRealtime()
                 if (now - lastOwnerStatusAt >= 2_500L) {
                     lastOwnerStatusAt = now
-                    onStatus("В кадре нет руки, совпадающей с профилем владельца. Управление остановлено; при необходимости повтори калибровку.")
+                    onStatus("Профиль владельца не задан · распознавание работает без калибровки")
                 }
-                return
             }
             publishHands(
                 bitmap = bitmap,
