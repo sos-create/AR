@@ -370,13 +370,12 @@ class StereoSceneView(
     fun setHeadPose(newYaw: Float, newPitch: Float, newRoll: Float) {
         worldCameraPose = null
         rawHeadPitch = newPitch
-        // Horizontal turning and phone roll are ignored. Only the vertical channel
-        // is exposed while the keyboard exists in the scene.
-        yaw = 0f
-        roll = 0f
+        // Full inertial 3DoF orientation remains available if ARCore room tracking drops.
+        yaw = newYaw
+        roll = newRoll
         pitch = if (keyboardPitchTrackingActive) {
             headPitchGate.output(rawHeadPitch, ARSettings.keyboardPitchSensitivity(context))
-        } else 0f
+        } else newPitch
         postInvalidateOnAnimation()
     }
 
