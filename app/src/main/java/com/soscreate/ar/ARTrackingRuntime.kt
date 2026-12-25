@@ -79,7 +79,14 @@ object ARTrackingRuntime {
 
     fun currentPose(): WorldAim = lastPose
 
-    fun currentWorldPose(): WorldCameraPose? = lastWorldPose
+    fun currentWorldPose(): WorldCameraPose? {
+        val pose = lastWorldPose ?: return null
+        if (android.os.SystemClock.elapsedRealtime() - pose.timeMs > 350L) {
+            clearWorldPose()
+            return null
+        }
+        return pose
+    }
 
     /** Publishes full visual-inertial position and rotation for room-anchored windows. */
     fun publishWorldPose(pose: WorldCameraPose) {
