@@ -43,7 +43,7 @@ class HandGestureConfidenceTest {
         assertEquals("Closed_Fist", filter.current())
 
         filter.update(null)
-        assertEquals("Closed_Fist", filter.update(null))
+        assertEquals("", filter.update(null))
         assertEquals("", filter.current())
 
         assertEquals("", filter.update(GesturePrediction("Closed_Fist", 0.72f)))
