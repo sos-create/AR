@@ -30,6 +30,8 @@ object ARTrackingRuntime {
     private data class PoseUpdate(val yaw: Float, val pitch: Float, val roll: Float)
     private val pendingPose = AtomicReference<PoseUpdate?>(null)
     private val poseDispatchScheduled = AtomicBoolean(false)
+    private val pendingWorldPose = AtomicReference<WorldCameraPose?>(null)
+    private val worldPoseDispatchScheduled = AtomicBoolean(false)
 
     @Volatile private var lastPose = WorldAim(0f, 0f)
     @Volatile private var lastWorldPose: WorldCameraPose? = null
@@ -46,7 +48,9 @@ object ARTrackingRuntime {
     }
 
     fun publishPose(yaw: Float, pitch: Float, roll: Float) {
-        lastWorldPose = null
+        // The sensor tracker runs alongside ARCore for keyboard pitch fallback. It must
+        // never overwrite a valid visual-inertial 6DoF pose.
+        if (lastWorldPose != null) return
         lastPose = WorldAim(yaw, pitch)
         pendingPose.set(PoseUpdate(yaw, pitch, roll))
         dispatchLatestPose()
@@ -57,7 +61,12 @@ object ARTrackingRuntime {
         val posted = main.post {
             val pose = pendingPose.getAndSet(null)
             if (pose != null) {
-                listeners.forEach { it.onTrackingPose(pose.yaw, pose.pitch, pose.roll) }
+                if (lastWorldPose == null) {
+                    listeners.forEach { it.onTrackingPose(pose.yaw, pose.pitch, pose.roll) }
+                } else {
+                    val world = lastWorldPose
+                    if (world != null) listeners.forEach { it.onTrackingWorldPose(world) }
+                }
             }
             poseDispatchScheduled.set(false)
             if (pendingPose.get() != null) dispatchLatestPose()
@@ -72,13 +81,33 @@ object ARTrackingRuntime {
 
     fun currentWorldPose(): WorldCameraPose? = lastWorldPose
 
-    /**
-     * ARCore may still provide world rays to the hand recognizer, but the visible scene
-     * deliberately does not follow its yaw/roll or full room pose.
-     */
+    /** Publishes full visual-inertial position and rotation for room-anchored windows. */
     fun publishWorldPose(pose: WorldCameraPose) {
+        lastWorldPose = pose
+        lastPose = pose.toAim()
+        pendingWorldPose.set(pose)
+        dispatchLatestWorldPose()
+    }
+
+    private fun dispatchLatestWorldPose() {
+        if (!worldPoseDispatchScheduled.compareAndSet(false, true)) return
+        val posted = main.post {
+            val pose = pendingWorldPose.getAndSet(null)
+            if (pose != null) listeners.forEach { it.onTrackingWorldPose(pose) }
+            worldPoseDispatchScheduled.set(false)
+            if (pendingWorldPose.get() != null) dispatchLatestWorldPose()
+        }
+        if (!posted) {
+            worldPoseDispatchScheduled.set(false)
+            pendingWorldPose.set(null)
+        }
+    }
+
+    /** Called when ARCore loses tracking or falls back to the sensor-only camera pipeline. */
+    fun clearWorldPose() {
         lastWorldPose = null
         lastPose = WorldAim(0f, 0f)
+        pendingWorldPose.set(null)
     }
 
     fun publishFrame(bitmap: android.graphics.Bitmap) {
@@ -148,7 +177,7 @@ object ARTrackingRuntime {
     }
 
     fun stop(context: Context) {
-        lastWorldPose = null
+        clearWorldPose()
         context.stopService(Intent(context, HandTrackingForegroundService::class.java))
     }
 }
