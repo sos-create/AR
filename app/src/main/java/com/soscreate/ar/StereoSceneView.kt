@@ -1019,19 +1019,22 @@ class StereoSceneView(
                             panelGrabWorldPlaneYaw, panelGrabWorldPlanePitch
                         )
                     } else null
-                    if (startHit != null && startAnchor != null && currentPlaneHit != null) {
+                    if (startHit != null && startAnchor != null) {
                         // Translate the window by the hand's movement on the original grab plane.
                         // Keeping the initial plane fixed prevents cumulative drift while the
-                        // window itself follows the hand.
-                        onSpatialWindowPoseChanged?.invoke(
-                            window.displayId, window.anchorYaw, window.anchorPitch, window.scale,
-                            window.headLocked,
-                            startAnchor[0] + currentPlaneHit[0] - startHit[0],
-                            startAnchor[1] + currentPlaneHit[1] - startHit[1],
-                            startAnchor[2] + currentPlaneHit[2] - startHit[2]
-                        )
+                        // window itself follows the hand. A temporarily invalid ray is ignored,
+                        // rather than falling back to angular motion and causing a sudden jump.
+                        if (currentPlaneHit != null) {
+                            onSpatialWindowPoseChanged?.invoke(
+                                window.displayId, window.anchorYaw, window.anchorPitch, window.scale,
+                                window.headLocked,
+                                startAnchor[0] + currentPlaneHit[0] - startHit[0],
+                                startAnchor[1] + currentPlaneHit[1] - startHit[1],
+                                startAnchor[2] + currentPlaneHit[2] - startHit[2]
+                            )
+                        }
                     } else {
-                    val previousAim = panelGrabLastWorldAim
+                        val previousAim = panelGrabLastWorldAim
                     val currentAim = pointerWorldAim
                     val yawDelta = if (previousAim != null && currentAim != null) {
                         SpatialWindowGeometry.shortestAngle(currentAim.yaw - previousAim.yaw)
