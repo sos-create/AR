@@ -51,7 +51,10 @@ class HandCursorFilter(
         lastTimeMs = effectiveTime
 
         val anchorDistance = hypot(rawX - stillAnchorX, rawY - stillAnchorY)
-        if (anchorDistance <= stillnessRadius) {
+        val filteredDistance = hypot(rawX - filteredX, rawY - filteredY)
+        if (anchorDistance <= stillnessRadius &&
+            filteredDistance <= stillnessRadius * 1.5f
+        ) {
             // Do not chase tiny landmark oscillations while the hand is still.
             lastRawX = rawX
             lastRawY = rawY
