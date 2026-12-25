@@ -116,6 +116,7 @@ class HandTrackingForegroundService : LifecycleService() {
             ARTrackingRuntime.publishPose(yaw, pitch, roll)
         }, displayRotationOverride = rotation)
         tracker = head
+        head.setFullTrackingEnabled(true)
         ARTrackingRuntime.setPitchTrackingAction { enabled ->
             head.setPitchTrackingEnabled(enabled)
         }
