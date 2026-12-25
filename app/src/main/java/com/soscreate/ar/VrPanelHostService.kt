@@ -39,6 +39,7 @@ class VrPanelHostService : IVrPanelHost.Stub {
     }
 
     override fun createDisplay(name: String, width: Int, height: Int, densityDpi: Int, surface: Surface): Int {
+        errorText = ""
         return try {
             if (Build.VERSION.SDK_INT < 30) {
                 errorText = "Для доверенных окон требуется Android 11 или новее"
@@ -73,7 +74,6 @@ class VrPanelHostService : IVrPanelHost.Stub {
                     .onFailure { errorText = "Окно создано; клавиатура AR не активировалась: ${it.message}" }
             }
             runCatching { setImeFallbackPolicy(displayId) }
-            if (errorText.isBlank()) errorText = ""
             displayId
         } catch (e: Throwable) {
             errorText = "${e.javaClass.simpleName}: ${e.message ?: "ошибка создания виртуального дисплея"}"
