@@ -53,12 +53,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # Publish only when this commit changes the app version. Code/docs commits
-          # must not race to create the same release from an older checkout.
-          if git rev-parse HEAD^ >/dev/null 2>&1 && git diff --quiet HEAD^ HEAD -- app/build.gradle.kts; then
-            echo "No app version change in this commit; skipping release publication."
-            exit 0
-          fi
+          # Publish once per version. If a rapid follow-up commit supersedes the
+          # version-bump run in the concurrency queue, that later commit can publish it.
           VERSION="$(sed -nE 's/.*versionName = "([^"]+)".*/\1/p' app/build.gradle.kts | head -n1)"
           test -n "$VERSION"
           TAG="v${VERSION}"
@@ -67,15 +63,14 @@ jobs:
           test -s "$APK_SOURCE"
           cp "$APK_SOURCE" "$APK_FILE"
 
-          # A version bump runs this block once. Check the remote tag with git (not
-          # the Releases API, which may be restricted for the Actions token).
+          # Avoid duplicate releases on ordinary code/documentation pushes.
+          # The remote tag check uses Git transport, avoiding restricted Releases API reads.
           if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$APK_FILE" --clobber
-            gh release edit "$TAG" --draft=false
-          else
-            gh release create "$TAG" "$APK_FILE" \
-              --target "$GITHUB_SHA" \
-              --title "AR Headset ${VERSION}" \
-              --notes "Установка: скачай AR-Headset-${VERSION}.apk и открой его на Android. Модель жестов встроена в APK. ZIP-архив не требуется." \
-              --draft=false
+            echo "Release tag $TAG already exists; skipping publication."
+            exit 0
           fi
+          gh release create "$TAG" "$APK_FILE" \
+            --target "$GITHUB_SHA" \
+            --title "AR Headset ${VERSION}" \
+            --notes "Установка: скачай AR-Headset-${VERSION}.apk и открой его на Android. Модель жестов встроена в APK. ZIP-архив не требуется." \
+            --draft=false
