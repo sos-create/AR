@@ -496,10 +496,16 @@ class StereoSceneView(
 
         detectedHandCount = input.handCount
         detectedGesture = input.gesture
-        // Cursor and panel interaction stay in the camera image plane. This keeps
-        // them independent of yaw/roll sensors and prevents calibration drift.
-        pointerWorldAim = null
-        pointerWorldRay = null
+        // Keep the capture-time spatial ray produced by the hand tracker. ARCore rays
+        // include camera translation and are required to hit room-anchored windows;
+        // the angle-only aim remains the fallback for sensor-only 3DoF tracking.
+        pointerWorldRay = input.worldRay
+        pointerWorldAim = when {
+            input.worldYaw != null && input.worldPitch != null ->
+                WorldAim(input.worldYaw, input.worldPitch)
+            input.worldRay != null -> input.worldRay.toAim()
+            else -> null
+        }
         if (input.handCount == 0) {
             worldAimFilters.values.forEach { it.reset() }
             activeAimHandSide = ""
