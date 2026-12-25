@@ -75,9 +75,6 @@ class HandGestureEngine(
     private val quickMenuHoldDetector = QuickMenuHoldDetector(900L, 120L)
     private val pointerSelector = HandPointerSelector()
     private val handSmoothers = HashMap<String, HandLandmarkSmoother>()
-    private val indexCursorFilter = HandCursorFilter()
-    private val thumbCursorFilter = HandCursorFilter()
-    private val palmCursorFilter = HandCursorFilter()
     private var palmPinchWasActive = false
     private var lastTwoHandSpread: Float? = null
 
