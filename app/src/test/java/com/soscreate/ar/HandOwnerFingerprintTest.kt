@@ -6,6 +6,44 @@ import org.junit.Test
 
 class HandOwnerFingerprintTest {
     @Test
+    fun noSavedProfileAcceptsEveryDetectedHand() {
+        val selected = OwnerHandSelection.selectIndices(
+            handednessLabels = listOf("Left", "Right"),
+            candidateFingerprints = listOf(null, null),
+            ownerProfiles = mapOf("Left" to null, "Right" to null)
+        )
+        assertEquals(listOf(0, 1), selected)
+    }
+
+    @Test
+    fun staleOwnerProfileDoesNotDisableAllHandTracking() {
+        val selected = OwnerHandSelection.selectIndices(
+            handednessLabels = listOf("Left", "Right"),
+            candidateFingerprints = listOf(
+                floatArrayOf(2f, 2f, 2f),
+                floatArrayOf(3f, 3f, 3f)
+            ),
+            ownerProfiles = mapOf("Left" to floatArrayOf(1f, 1f, 1f), "Right" to null),
+            candidateWristPositions = listOf(0.2f to 0.5f, 0.8f to 0.5f)
+        )
+        assertEquals(listOf(0, 1), selected)
+    }
+
+    @Test
+    fun unprofiledSecondHandRemainsAvailableForTwoHandGestures() {
+        val selected = OwnerHandSelection.selectIndices(
+            handednessLabels = listOf("Left", "Right"),
+            candidateFingerprints = listOf(
+                floatArrayOf(1.02f, 1.02f, 1.02f),
+                floatArrayOf(4f, 4f, 4f)
+            ),
+            ownerProfiles = mapOf("Left" to floatArrayOf(1f, 1f, 1f), "Right" to null),
+            candidateWristPositions = listOf(0.2f to 0.5f, 0.8f to 0.5f)
+        )
+        assertEquals(listOf(0, 1), selected)
+    }
+
+    @Test
     fun trimmedCalibrationMeanIgnoresSingleFrameTrackingOutliers() {
         val samples = mutableListOf<FloatArray>()
         repeat(10) { samples += FloatArray(3) { 0.12f } }
