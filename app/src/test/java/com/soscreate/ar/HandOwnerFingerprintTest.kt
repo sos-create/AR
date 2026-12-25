@@ -31,6 +31,17 @@ class HandOwnerFingerprintTest {
     }
 
     @Test
+    fun coincidentLandmarksDoNotInvalidateAnOtherwiseUsableHand() {
+        val points = MutableList(21) { HandVectorPoint(0.5f, 0.5f, 0f) }
+        points[5] = HandVectorPoint(0.4f, 0.5f, 0f)
+        points[17] = HandVectorPoint(0.6f, 0.5f, 0f)
+        points[0] = HandVectorPoint(0.5f, 0.7f, 0f)
+        val fingerprint = HandOwnerFingerprint.create(points)
+        assertTrue(fingerprint != null)
+        assertTrue(fingerprint!!.all { it.isFinite() && it > 0f })
+    }
+
+    @Test
     fun robustDifferenceIgnoresSeveralDistortedLandmarkDistances() {
         val reference = FloatArray(19) { 1f }
         val candidate = FloatArray(19) { 1f }
@@ -42,57 +53,65 @@ class HandOwnerFingerprintTest {
     fun consistentShapeDifferenceIsNotHiddenByRobustFilter() {
         val reference = FloatArray(19) { 1f }
         val candidate = FloatArray(19) { 1.5f }
-        assertTrue(HandOwnerFingerprint.difference(reference, candidate) > 0.28f)
+        assertTrue(HandOwnerFingerprint.difference(reference, candidate) > 0.45f)
         assertTrue(!HandOwnerFingerprint.matches(reference, candidate))
     }
 
     @Test
-    fun ambiguousSameSideHandsUseBestShapeMatchInsteadOfDisablingInput() {
-        val reference = floatArrayOf(1f, 1f, 1f)
-        val candidates = listOf(
-            floatArrayOf(1f, 1f, 1f),
-            floatArrayOf(1.01f, 1.01f, 1.01f)
-        )
-
-        val selected = OwnerHandSelection.matchingIndices(
-            handednessLabels = listOf("Left", "Left"),
-            candidateFingerprints = candidates,
-            ownerProfiles = mapOf("Left" to reference)
-        )
-
-        assertEquals(listOf(0), selected)
-    }
-
-    @Test
-    fun wristContinuityWinsWhenTwoSameSideCandidatesHaveSimilarScores() {
+    fun wristContinuityKeepsTheSamePhysicalHandEvenWhenPoseChanges() {
         val reference = floatArrayOf(1f, 1f, 1f)
         val selected = OwnerHandSelection.matchingIndices(
             handednessLabels = listOf("Left", "Left"),
             candidateFingerprints = listOf(
-                floatArrayOf(1.01f, 1.01f, 1.01f),
-                floatArrayOf(1.02f, 1.02f, 1.02f)
+                floatArrayOf(2f, 2f, 2f),
+                floatArrayOf(1f, 1f, 1f)
             ),
             ownerProfiles = mapOf("Left" to reference),
-            candidateWristPositions = listOf(0.15f to 0.50f, 0.78f to 0.50f),
-            previousWristBySide = mapOf("Left" to (0.76f to 0.51f))
+            candidateWristPositions = listOf(0.24f to 0.42f, 0.82f to 0.50f),
+            previousWristBySide = mapOf("Left" to (0.25f to 0.43f))
         )
-        assertEquals(listOf(1), selected)
+        assertEquals(listOf(0), selected)
     }
 
     @Test
-    fun clearlyBetterOwnerMatchWinsOverUnrelatedHand() {
+    fun wristContinuityCanFollowHandWhenFingerprintTemporarilyFails() {
         val reference = floatArrayOf(1f, 1f, 1f)
-        val candidates = listOf(
-            floatArrayOf(1f, 1f, 1f),
-            floatArrayOf(1.08f, 1.08f, 1.08f)
+        val selected = OwnerHandSelection.matchingIndices(
+            handednessLabels = listOf("Right"),
+            candidateFingerprints = listOf(null),
+            ownerProfiles = mapOf("Right" to reference),
+            candidateWristPositions = listOf(0.31f to 0.46f),
+            previousWristBySide = mapOf("Right" to (0.30f to 0.45f))
         )
+        assertEquals(listOf(0), selected)
+    }
 
+    @Test
+    fun firstAcquisitionUsesTheSavedProfileAndDoesNotAcceptAnUnmatchedHand() {
+        val reference = floatArrayOf(1f, 1f, 1f)
+        assertEquals(
+            emptyList<Int>(),
+            OwnerHandSelection.matchingIndices(
+                handednessLabels = listOf("Left"),
+                candidateFingerprints = listOf(floatArrayOf(2f, 2f, 2f)),
+                ownerProfiles = mapOf("Left" to reference),
+                candidateWristPositions = listOf(0.5f to 0.5f)
+            )
+        )
+    }
+
+    @Test
+    fun clearlyBetterOwnerMatchWinsAtFirstAcquisition() {
+        val reference = floatArrayOf(1f, 1f, 1f)
         val selected = OwnerHandSelection.matchingIndices(
             handednessLabels = listOf("Left", "Left"),
-            candidateFingerprints = candidates,
-            ownerProfiles = mapOf("Left" to reference)
+            candidateFingerprints = listOf(
+                floatArrayOf(1.05f, 1.05f, 1.05f),
+                floatArrayOf(1.50f, 1.50f, 1.50f)
+            ),
+            ownerProfiles = mapOf("Left" to reference),
+            candidateWristPositions = listOf(0.15f to 0.50f, 0.78f to 0.50f)
         )
-
         assertEquals(listOf(0), selected)
     }
 
@@ -102,13 +121,14 @@ class HandOwnerFingerprintTest {
         val selected = OwnerHandSelection.matchingIndices(
             handednessLabels = listOf("Right"),
             candidateFingerprints = listOf(reference.copyOf()),
-            ownerProfiles = mapOf("Left" to reference)
+            ownerProfiles = mapOf("Left" to reference),
+            candidateWristPositions = listOf(0.4f to 0.5f)
         )
         assertTrue(selected.isEmpty())
     }
 
     @Test
-    fun malformedCandidateFingerprintsNeverMatch() {
+    fun malformedCandidateFingerprintsNeverMatchInitialAcquisition() {
         val reference = floatArrayOf(1f, 1f, 1f)
         val invalid = floatArrayOf(Float.NaN, 1f, 1f)
         assertEquals(
@@ -116,7 +136,8 @@ class HandOwnerFingerprintTest {
             OwnerHandSelection.matchingIndices(
                 handednessLabels = listOf("Left"),
                 candidateFingerprints = listOf(invalid),
-                ownerProfiles = mapOf("Left" to reference)
+                ownerProfiles = mapOf("Left" to reference),
+                candidateWristPositions = listOf(0.5f to 0.5f)
             )
         )
     }

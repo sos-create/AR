@@ -81,7 +81,7 @@ class CameraFeed(
                 cameraProvider = provider
 
                 val analyzer = ImageAnalysis.Builder()
-                    .setTargetResolution(Size(320, 240))
+                    .setTargetResolution(Size(640, 480))
                     .setTargetRotation(displayRotation())
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .build()
@@ -293,7 +293,7 @@ class CameraFeed(
         // Sample only what is needed for the headset feed. Some camera HALs ignore the
         // requested 320x240 size and still return 640x480 or larger YUV buffers.
         val sampleStep = maxOf(1, kotlin.math.ceil(
-            maxOf(frameWidth, frameHeight) / 480f
+            maxOf(frameWidth, frameHeight) / 640f
         ).toInt())
         val outputWidth = (frameWidth + sampleStep - 1) / sampleStep
         val outputHeight = (frameHeight + sampleStep - 1) / sampleStep

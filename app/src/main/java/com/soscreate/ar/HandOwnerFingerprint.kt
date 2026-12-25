@@ -5,8 +5,9 @@ import kotlin.math.sqrt
 data class HandVectorPoint(val x: Float, val y: Float, val z: Float)
 
 /**
- * Soft owner-hand matching from MediaPipe world landmarks.
- * This is a convenience filter, not an authentication/biometric security boundary.
+ * Shape descriptor used only to acquire the owner's hand. Once acquired, the hand
+ * is followed temporally by wrist continuity, as in model-based VR hand tracking.
+ * It is not biometric authentication.
  */
 object HandOwnerFingerprint {
     private val landmarkPairs = arrayOf(
@@ -20,19 +21,21 @@ object HandOwnerFingerprint {
 
     fun create(points: List<HandVectorPoint>): FloatArray? {
         if (points.size < 21) return null
+        if (points.take(21).any { !it.x.isFinite() || !it.y.isFinite() || !it.z.isFinite() }) return null
+
         val palmWidth = distance(points[5], points[17])
         if (!palmWidth.isFinite() || palmWidth < 0.001f) return null
 
         return FloatArray(landmarkPairs.size) { index ->
             val (a, b) = landmarkPairs[index]
-            distance(points[a], points[b]) / palmWidth
-        }.takeIf { values -> values.all { it.isFinite() && it > 0f } }
+            val ratio = distance(points[a], points[b]) / palmWidth
+            if (ratio.isFinite()) ratio.coerceAtLeast(0.003f) else Float.NaN
+        }.takeIf { values -> values.all { it.isFinite() } }
     }
 
     /**
-     * Robust per-feature trimmed mean. MediaPipe occasionally produces one-frame
-     * landmark jumps during calibration; trimming the highest and lowest 15% keeps
-     * those outliers from shifting the saved owner profile.
+     * Robust per-feature trimmed mean. One-frame landmark jumps do not shift the
+     * saved profile, and partially occluded / coincident landmarks are tolerated.
      */
     fun average(samples: List<FloatArray>): FloatArray? {
         val featureCount = samples.firstOrNull()?.size ?: return null
@@ -51,9 +54,8 @@ object HandOwnerFingerprint {
     }
 
     /**
-     * Robust shape difference. A few world-landmark distances can be distorted by
-     * occlusion or wrist rotation. Ignore the largest 25% of feature errors instead
-     * of allowing a handful of bad landmarks to reject the whole hand.
+     * Robust shape difference. Up to 25% of distorted bone/palm measurements are
+     * ignored so a temporarily occluded finger cannot reject the whole hand.
      */
     fun difference(reference: FloatArray, candidate: FloatArray): Float {
         if (reference.isEmpty() || reference.size != candidate.size) return Float.POSITIVE_INFINITY
@@ -64,8 +66,7 @@ object HandOwnerFingerprint {
             if (!expected.isFinite() || expected <= 0f || !actual.isFinite() || actual <= 0f) {
                 return Float.POSITIVE_INFINITY
             }
-            val denominator = expected.coerceAtLeast(0.025f)
-            errors[i] = kotlin.math.abs(expected - actual) / denominator
+            errors[i] = kotlin.math.abs(expected - actual) / expected.coerceAtLeast(0.025f)
         }
         errors.sort()
         val keepCount = (errors.size * 0.75f).toInt().coerceAtLeast(1)
@@ -74,7 +75,7 @@ object HandOwnerFingerprint {
         return (total / keepCount).toFloat()
     }
 
-    fun matches(reference: FloatArray, candidate: FloatArray, maxDifference: Float = 0.28f): Boolean =
+    fun matches(reference: FloatArray, candidate: FloatArray, maxDifference: Float = 0.45f): Boolean =
         difference(reference, candidate) <= maxDifference
 
     private fun distance(a: HandVectorPoint, b: HandVectorPoint): Float {
@@ -87,58 +88,57 @@ object HandOwnerFingerprint {
 
 
 /**
- * Selects only hands that best match a saved owner profile. When two detections
- * have similar shape scores, wrist continuity keeps the already selected hand
- * instead of dropping all input. This is not biometric authentication.
+ * First frame: acquire the best profile match.
+ * Following frames: keep the same physical hand using nearest-wrist association.
+ * A short tracking miss does not erase the last wrist immediately; callers expire
+ * continuity after a brief grace window and then reacquire against the saved profile.
  */
 object OwnerHandSelection {
     fun matchingIndices(
         handednessLabels: List<String>,
         candidateFingerprints: List<FloatArray?>,
         ownerProfiles: Map<String, FloatArray?>,
-        maximumDifference: Float = 0.28f,
-        minimumSeparation: Float = 0.025f,
+        maximumDifference: Float = 0.45f,
         candidateWristPositions: List<Pair<Float, Float>?> = emptyList(),
-        previousWristBySide: Map<String, Pair<Float, Float>> = emptyMap()
+        previousWristBySide: Map<String, Pair<Float, Float>> = emptyMap(),
+        continuityRadius: Float = 0.36f
     ): List<Int> {
         require(maximumDifference > 0f && maximumDifference.isFinite())
-        require(minimumSeparation >= 0f && minimumSeparation.isFinite())
+        require(continuityRadius > 0f && continuityRadius.isFinite())
 
         val selected = mutableListOf<Int>()
         ownerProfiles.forEach { (side, reference) ->
-            if (reference == null) return@forEach
-            val ranked = candidateFingerprints.indices
-                .filter { index ->
-                    handednessLabels.getOrNull(index) == side &&
-                        candidateFingerprints.getOrNull(index) != null
-                }
-                .map { index ->
-                    index to HandOwnerFingerprint.difference(reference, candidateFingerprints[index]!!)
-                }
-                .filter { it.second.isFinite() && it.second <= maximumDifference }
-                .sortedWith(compareBy<Pair<Int, Float>> { it.second }.thenBy { it.first } )
+            if (reference == null || reference.isEmpty()) return@forEach
 
-            val best = ranked.firstOrNull() ?: return@forEach
-            val runnerUp = ranked.getOrNull(1)
-            val chosen = if (runnerUp != null &&
-                runnerUp.second - best.second < minimumSeparation
-            ) {
-                val previous = previousWristBySide[side]
-                val nearestPrevious = previous?.let { wrist ->
-                    ranked.mapNotNull { (index, _) ->
-                        val candidateWrist = candidateWristPositions.getOrNull(index)
-                            ?: return@mapNotNull null
-                        val dx = candidateWrist.first - wrist.first
-                        val dy = candidateWrist.second - wrist.second
-                        index to sqrt(dx * dx + dy * dy)
-                    }.minByOrNull { it.second }
-                }
-                // Follow the same physical hand when two candidates score similarly.
-                nearestPrevious?.takeIf { it.second <= 0.40f }?.first ?: best.first
-            } else {
-                best.first
+            val sideCandidates = handednessLabels.indices.filter { index ->
+                handednessLabels[index] == side &&
+                    candidateWristPositions.getOrNull(index)?.let { wrist ->
+                        wrist.first.isFinite() && wrist.second.isFinite()
+                    } == true
             }
-            selected += chosen
+            if (sideCandidates.isEmpty()) return@forEach
+
+            val previous = previousWristBySide[side]
+            val continued = previous?.takeIf { it.first.isFinite() && it.second.isFinite() }?.let { wrist ->
+                sideCandidates.map { index ->
+                    val candidate = candidateWristPositions[index]!!
+                    val dx = candidate.first - wrist.first
+                    val dy = candidate.second - wrist.second
+                    index to sqrt(dx * dx + dy * dy)
+                }.minByOrNull { it.second }?.takeIf { it.second <= continuityRadius }
+            }
+
+            // Tracking continuity has priority over the per-frame shape score. A bent
+            // finger, changed camera angle or one bad landmark must not switch hands.
+            val chosen = continued?.first ?: run {
+                sideCandidates.mapNotNull { index ->
+                    val fingerprint = candidateFingerprints.getOrNull(index) ?: return@mapNotNull null
+                    val score = HandOwnerFingerprint.difference(reference, fingerprint)
+                    if (score.isFinite() && score <= maximumDifference) index to score else null
+                }.minByOrNull { it.second }?.first
+            }
+
+            if (chosen != null) selected += chosen
         }
         return selected.distinct().sorted()
     }

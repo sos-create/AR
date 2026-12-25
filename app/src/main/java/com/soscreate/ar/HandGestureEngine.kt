@@ -46,7 +46,7 @@ class HandGestureEngine(
 ) {
     companion object {
         private const val MIN_MODEL_BYTES = 1_000_000L
-        private const val OWNER_MATCH_THRESHOLD = 0.28f
+        private const val OWNER_MATCH_THRESHOLD = 0.45f
         private const val CALIBRATION_MIN_SAMPLES = 12
         private const val CALIBRATION_MIN_FRAMES = 32
         private const val CALIBRATION_MAX_FRAMES = 78
@@ -66,6 +66,7 @@ class HandGestureEngine(
     private val thumbCursorFilter = HandCursorFilter()
     private var activeHandSide = ""
     private var lastMediaPipeTimestampMs = 0L
+    private var processedFrameIndex = 0L
     private val gestureConfidenceFilter = HandGestureConfidence(
         capacity = 5,
         minSwitchWeight = 1.45f,
@@ -84,6 +85,7 @@ class HandGestureEngine(
     private var lastOwnerStatusAt = 0L
     private val calibrationWristBySide = mutableMapOf<String, Pair<Float, Float>>()
     private val lastOwnerWristBySide = mutableMapOf<String, Pair<Float, Float>>()
+    private val lastOwnerWristFrameBySide = mutableMapOf<String, Long>()
     private val calibrationSamples = mutableMapOf<String, MutableList<FloatArray>>()
 
     init {
@@ -113,9 +115,9 @@ class HandGestureEngine(
                 )
                 .setRunningMode(RunningMode.VIDEO)
                 .setNumHands(2)
-                .setMinHandDetectionConfidence(0.50f)
-                .setMinHandPresenceConfidence(0.50f)
-                .setMinTrackingConfidence(0.48f)
+                .setMinHandDetectionConfidence(0.45f)
+                .setMinHandPresenceConfidence(0.45f)
+                .setMinTrackingConfidence(0.45f)
                 .build()
 
             val created = GestureRecognizer.createFromOptions(appContext, options)
@@ -148,6 +150,7 @@ class HandGestureEngine(
     fun process(bitmap: Bitmap, capturedAtMs: Long) {
         val current = recognizer
         if (current == null || closed || bitmap.isRecycled) return
+        processedFrameIndex++
         val frameTimestamp = if (capturedAtMs > lastMediaPipeTimestampMs) capturedAtMs else lastMediaPipeTimestampMs + 1L
         lastMediaPipeTimestampMs = frameTimestamp
         var mpImage: com.google.mediapipe.framework.image.MPImage? = null
@@ -183,12 +186,19 @@ class HandGestureEngine(
             }
             val labels = rawHands.indices.map { index ->
                 handedness.getOrNull(index)?.firstOrNull()
-                    ?.takeIf { it.score() >= 0.25f }
+                    ?.takeIf { it.score() >= 0.20f }
                     ?.categoryName()
                     .orEmpty()
             }
             val fingerprints = rawHands.indices.map { index ->
-                worldHands.getOrNull(index)?.let { points ->
+                val worldFingerprint = worldHands.getOrNull(index)?.let { points ->
+                    HandOwnerFingerprint.create(
+                        points.map { point -> HandVectorPoint(point.x(), point.y(), point.z()) }
+                    )
+                }
+                // The image-space fallback is used only when world landmarks are
+                // unavailable or degenerate; it keeps first acquisition possible.
+                worldFingerprint ?: rawHands.getOrNull(index)?.let { points ->
                     HandOwnerFingerprint.create(
                         points.map { point -> HandVectorPoint(point.x(), point.y(), point.z()) }
                     )
@@ -197,18 +207,25 @@ class HandGestureEngine(
             val wristPositions = rawHands.map { hand ->
                 hand.firstOrNull()?.let { wrist -> wrist.x() to wrist.y() }
             }
+            val activeWristTracks = lastOwnerWristBySide.filter { (side, _) ->
+                processedFrameIndex - (lastOwnerWristFrameBySide[side] ?: Long.MIN_VALUE) <= 15L
+            }
             val actionIndices = OwnerHandSelection.matchingIndices(
                 handednessLabels = labels,
                 candidateFingerprints = fingerprints,
                 ownerProfiles = ownerProfiles,
                 maximumDifference = OWNER_MATCH_THRESHOLD,
                 candidateWristPositions = wristPositions,
-                previousWristBySide = lastOwnerWristBySide
+                previousWristBySide = activeWristTracks,
+                continuityRadius = 0.36f
             )
             actionIndices.forEach { index ->
                 val side = labels.getOrNull(index).orEmpty()
                 wristPositions.getOrNull(index)?.let { wrist ->
-                    if (side.isNotBlank()) lastOwnerWristBySide[side] = wrist
+                    if (side.isNotBlank()) {
+                        lastOwnerWristBySide[side] = wrist
+                        lastOwnerWristFrameBySide[side] = processedFrameIndex
+                    }
                 }
             }
             if (actionIndices.isEmpty()) {
@@ -248,7 +265,7 @@ class HandGestureEngine(
         listOf("Left", "Right").forEach { side ->
             val candidates = hands.indices.filter { index ->
                 val category = handedness.getOrNull(index)?.firstOrNull()
-                category != null && category.score() >= 0.25f && category.categoryName() == side
+                category != null && category.score() >= 0.20f && category.categoryName() == side
             }
             if (candidates.isEmpty()) return@forEach
             val previousWrist = calibrationWristBySide[side]
@@ -267,10 +284,16 @@ class HandGestureEngine(
             }
             val wrist = hands[selectedIndex].firstOrNull() ?: return@forEach
             calibrationWristBySide[side] = wrist.x() to wrist.y()
-            val points = worldHands.getOrNull(selectedIndex) ?: return@forEach
-            val fingerprint = HandOwnerFingerprint.create(
-                points.map { HandVectorPoint(it.x(), it.y(), it.z()) }
-            ) ?: return@forEach
+            val worldFingerprint = worldHands.getOrNull(selectedIndex)?.let { points ->
+                HandOwnerFingerprint.create(
+                    points.map { HandVectorPoint(it.x(), it.y(), it.z()) }
+                )
+            }
+            val fingerprint = worldFingerprint ?: hands[selectedIndex].let { points ->
+                HandOwnerFingerprint.create(
+                    points.map { HandVectorPoint(it.x(), it.y(), it.z()) }
+                )
+            } ?: return@forEach
             calibrationSamples.getOrPut(side) { mutableListOf() }.add(fingerprint)
         }
         val leftCount = calibrationSamples["Left"]?.size ?: 0
