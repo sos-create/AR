@@ -1,7 +1,6 @@
 package com.soscreate.ar
 
-import kotlin.math.max
-import kotlin.math.min
+import kotlin.math.abs
 
 data class GesturePrediction(val name: String, val confidence: Float)
 
@@ -27,24 +26,35 @@ class HandGestureConfidence(
     }
 
     fun update(prediction: GesturePrediction?): String {
-        if (prediction == null || prediction.name.isBlank() || prediction.confidence < 0.35f) {
+        val confidence = prediction?.confidence
+        val valid = prediction != null &&
+            prediction.name.isNotBlank() &&
+            confidence != null &&
+            confidence.isFinite() &&
+            confidence >= 0.35f
+
+        if (!valid) {
             emptyStreak++
             samples.addLast(Sample("", 0f))
-        } else {
-            emptyStreak = 0
-            samples.addLast(
-                Sample(prediction.name, prediction.confidence.coerceIn(0f, 1f))
-            )
-        }
-        while (samples.size > capacity) samples.removeFirst()
+            while (samples.size > capacity) samples.removeFirst()
 
-        if (emptyStreak >= emptyFramesToRelease) {
-            stable = ""
+            if (emptyStreak >= emptyFramesToRelease) {
+                // Do not let votes from a gesture that has already disappeared
+                // resurrect it when the same label briefly reappears.
+                stable = ""
+                samples.clear()
+            }
             return stable
         }
 
+        emptyStreak = 0
+        samples.addLast(
+            Sample(prediction!!.name, confidence!!.coerceIn(0f, 1f))
+        )
+        while (samples.size > capacity) samples.removeFirst()
+
         val newest = samples.lastOrNull()
-        // A very clear new pose should not be held back by the accumulated weight of the old one.
+        // A single frame may replace the current pose only when confidence is exceptionally high.
         if (newest != null && newest.name.isNotBlank() &&
             newest.name != stable && newest.weight >= strongThreshold
         ) {
@@ -52,13 +62,22 @@ class HandGestureConfidence(
             return stable
         }
 
-        val weights = HashMap<String, Float>()
-        samples.forEach { if (it.name.isNotBlank()) weights[it.name] = (weights[it.name] ?: 0f) + it.weight }
-        val best = weights.maxByOrNull { it.value } ?: return stable
+        val weights = LinkedHashMap<String, Float>()
+        samples.forEach { sample ->
+            if (sample.name.isNotBlank()) {
+                weights[sample.name] = (weights[sample.name] ?: 0f) + sample.weight
+            }
+        }
+        val bestWeight = weights.values.maxOrNull() ?: return stable
+        val tiedBest = weights.filterValues { abs(it - bestWeight) <= 0.0001f }.keys
+        // Equal evidence is not a reason to randomly change the displayed pose.
+        if (tiedBest.size != 1) return stable
+
+        val bestName = tiedBest.first()
+        if (bestName == stable) return stable
         val currentWeight = weights[stable] ?: 0f
-        if (best.key == stable) return stable
-        if (best.value >= minSwitchWeight && best.value >= currentWeight + 0.55f) {
-            stable = best.key
+        if (bestWeight >= minSwitchWeight && bestWeight >= currentWeight + 0.55f) {
+            stable = bestName
         }
         return stable
     }

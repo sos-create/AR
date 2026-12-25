@@ -29,12 +29,24 @@ object HandOwnerFingerprint {
         }.takeIf { values -> values.all { it.isFinite() && it > 0f } }
     }
 
+    /**
+     * Robust per-feature trimmed mean. MediaPipe occasionally produces one-frame
+     * landmark jumps during calibration; trimming the highest and lowest 15% keeps
+     * those outliers from shifting the saved owner profile.
+     */
     fun average(samples: List<FloatArray>): FloatArray? {
-        if (samples.isEmpty()) return null
-        val size = samples.first().size
-        if (size == 0 || samples.any { it.size != size }) return null
-        return FloatArray(size) { index ->
-            samples.sumOf { it[index].toDouble() }.div(samples.size).toFloat()
+        val featureCount = samples.firstOrNull()?.size ?: return null
+        if (featureCount == 0) return null
+
+        val validSamples = samples.filter { sample ->
+            sample.size == featureCount && sample.all { it.isFinite() && it > 0f }
+        }
+        if (validSamples.isEmpty()) return null
+
+        return FloatArray(featureCount) { feature ->
+            val ordered = validSamples.map { it[feature] }.sorted()
+            val trimCount = if (ordered.size >= 8) (ordered.size * 0.15f).toInt() else 0
+            ordered.subList(trimCount, ordered.size - trimCount).average().toFloat()
         }
     }
 
@@ -43,8 +55,13 @@ object HandOwnerFingerprint {
         if (reference.isEmpty() || reference.size != candidate.size) return Float.POSITIVE_INFINITY
         var total = 0f
         for (i in reference.indices) {
-            val denominator = reference[i].coerceAtLeast(0.025f)
-            total += kotlin.math.abs(reference[i] - candidate[i]) / denominator
+            val expected = reference[i]
+            val actual = candidate[i]
+            if (!expected.isFinite() || expected <= 0f || !actual.isFinite() || actual <= 0f) {
+                return Float.POSITIVE_INFINITY
+            }
+            val denominator = expected.coerceAtLeast(0.025f)
+            total += kotlin.math.abs(expected - actual) / denominator
         }
         return total / reference.size
     }
@@ -64,20 +81,24 @@ object HandOwnerFingerprint {
 /**
  * Selects only hands that match a saved owner profile. At most one hand per
  * MediaPipe handedness label is returned: the closest profile match wins.
- * This is a convenience identity filter, not a biometric security boundary.
+ * If two candidates have almost identical scores, that side is rejected rather
+ * than guessing which person owns the hand. This is not biometric authentication.
  */
 object OwnerHandSelection {
     fun matchingIndices(
         handednessLabels: List<String>,
         candidateFingerprints: List<FloatArray?>,
         ownerProfiles: Map<String, FloatArray?>,
-        maximumDifference: Float = 0.12f
+        maximumDifference: Float = 0.12f,
+        minimumSeparation: Float = 0.025f
     ): List<Int> {
-        require(maximumDifference > 0f)
+        require(maximumDifference > 0f && maximumDifference.isFinite())
+        require(minimumSeparation >= 0f && minimumSeparation.isFinite())
+
         val selected = mutableListOf<Int>()
         ownerProfiles.forEach { (side, reference) ->
             if (reference == null) return@forEach
-            val best = candidateFingerprints.indices
+            val ranked = candidateFingerprints.indices
                 .filter { index ->
                     handednessLabels.getOrNull(index) == side &&
                         candidateFingerprints.getOrNull(index) != null
@@ -86,8 +107,15 @@ object OwnerHandSelection {
                     index to HandOwnerFingerprint.difference(reference, candidateFingerprints[index]!!)
                 }
                 .filter { it.second.isFinite() && it.second <= maximumDifference }
-                .minByOrNull { it.second }
-            if (best != null) selected += best.first
+                .sortedWith(compareBy<Pair<Int, Float>> { it.second }.thenBy { it.first })
+
+            val best = ranked.firstOrNull() ?: return@forEach
+            val runnerUp = ranked.getOrNull(1)
+            // Two similarly matching hands are ambiguous; fail closed for this side.
+            if (runnerUp != null && runnerUp.second - best.second < minimumSeparation) {
+                return@forEach
+            }
+            selected += best.first
         }
         return selected.distinct().sorted()
     }

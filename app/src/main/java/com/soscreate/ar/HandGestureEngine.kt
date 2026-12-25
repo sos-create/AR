@@ -68,8 +68,8 @@ class HandGestureEngine(
     private var lastMediaPipeTimestampMs = 0L
     private val gestureConfidenceFilter = HandGestureConfidence(
         capacity = 5,
-        minSwitchWeight = 1.25f,
-        strongThreshold = 0.82f,
+        minSwitchWeight = 1.45f,
+        strongThreshold = 0.92f,
         emptyFramesToRelease = 2
     )
     private val pinchRatioFilter = PinchRatioFilter()
