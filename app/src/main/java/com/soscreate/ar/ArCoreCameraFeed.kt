@@ -35,6 +35,7 @@ class ArCoreCameraFeed(
     private val onFrame: (Bitmap) -> Unit,
     private val onHandInput: (HandInput) -> Unit,
     private val onWorldPose: (WorldCameraPose) -> Unit,
+    private val onWorldPoseLost: () -> Unit,
     private val onStatus: (String) -> Unit,
     private val onGestureStatus: (String) -> Unit,
     private val onError: (String) -> Unit,
@@ -67,6 +68,7 @@ class ArCoreCameraFeed(
     private var lastImageTimestampNs = 0L
     private var lastStatusTimeMs = 0L
     private var inferenceFrameCounter = 0
+    private var worldTrackingWasActive = false
 
     fun start() {
         if (running || closed) return
@@ -153,9 +155,15 @@ class ArCoreCameraFeed(
                         nowMs
                     )
                     poseHistory.add(worldPose)
+                    worldTrackingWasActive = true
                     onWorldPose(worldPose)
                     reportStatus("ARCore: экран закреплён относительно окружения")
                 } else {
+                    if (worldTrackingWasActive) {
+                        worldTrackingWasActive = false
+                        poseHistory.clear()
+                        onWorldPoseLost()
+                    }
                     reportStatus("ARCore ищет детали комнаты · держи в кадре текстуры и края объектов")
                 }
 
