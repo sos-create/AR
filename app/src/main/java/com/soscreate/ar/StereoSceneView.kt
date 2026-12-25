@@ -1862,12 +1862,8 @@ class StereoSceneView(
         fillPaint.color = Color.rgb(16, 20, 36)
         canvas.drawRoundRect(panel, dp(10f), dp(10f), fillPaint)
 
-        if (homePage == 1) {
-            drawAppsPanel(canvas, panel)
-            return
-        }
-
         titlePaint.textSize = panel.width() * 0.052f
+        titlePaint.color = Color.WHITE
         canvas.drawText(
             if (sceneKind == SceneKind.HOME) "AR HEADSET" else "AR SPACE",
             panel.left + panel.width() * 0.06f,
@@ -1877,26 +1873,29 @@ class StereoSceneView(
         textPaint.textSize = panel.width() * 0.024f
         textPaint.color = Color.rgb(197, 202, 224)
         canvas.drawText(
-            if (sceneKind == SceneKind.HOME) "Главное меню" else "Виртуальная панель 16:9",
+            if (sceneKind == SceneKind.HOME) "Главное меню" else "Браузер и фиксированная клавиатура",
             panel.left + panel.width() * 0.06f,
             panel.top + panel.height() * 0.31f,
             textPaint
         )
 
-        if (sceneKind == SceneKind.HOME || sceneKind == SceneKind.SPACE) {
+        if (sceneKind == SceneKind.SPACE) {
+            drawActionTile(
+                canvas, panel, 0.06f, 0.42f, 0.94f, 0.82f,
+                "Открыть браузер", "Одно короткое касание — клик · удержание — перетаскивание"
+            )
+        } else {
             drawActionTile(canvas, panel, 0.04f, 0.38f, 0.48f, 0.64f, "Браузер", "Открыть интернет")
             drawActionTile(canvas, panel, 0.52f, 0.38f, 0.96f, 0.64f, "Приложения", "Выбрать приложение")
             drawActionTile(canvas, panel, 0.04f, 0.68f, 0.48f, 0.94f, "Настройки", "Оптика и фон")
             drawActionTile(canvas, panel, 0.52f, 0.68f, 0.96f, 0.94f, "Выход", "Вернуться в Android")
             hintPaint.textSize = panel.width() * 0.018f
             canvas.drawText(
-                "Указательный палец — курсор   •   двойное касание — клик",
+                "Указательный палец — курсор   •   одно касание — клик",
                 panel.left + panel.width() * 0.06f,
                 panel.bottom - panel.height() * 0.035f,
                 hintPaint
             )
-        } else {
-            drawActionTile(canvas, panel, 0.06f, 0.46f, 0.94f, 0.82f, "Открыть браузер", "Двойное касание — клик · удержание в центре — перемещение · у края — размер")
         }
     }
 

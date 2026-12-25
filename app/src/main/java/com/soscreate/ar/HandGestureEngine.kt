@@ -406,11 +406,21 @@ class HandGestureEngine(
             else pinchRatioFilter.reset()
 
         val category = categories.getOrNull(sourceIndex)?.firstOrNull()
-        val categoryName = category?.categoryName().orEmpty()
-        val categoryScore = (category?.score() ?: 0f).coerceIn(0f, 1f)
+        val modelCategoryName = category?.categoryName().orEmpty()
+        val modelCategoryScore = (category?.score() ?: 0f).coerceIn(0f, 1f)
 
-        // Palm grab uses the model's stable closed-fist class and steers from the palm centre,
-        // not from the curled index fingertip.
+        // Fuse MediaPipe's learned gesture result with the 3D joint-geometry classifier.
+        // World landmarks are camera-rotation independent, so the geometric vote stabilizes
+        // poses when the palm is rolled, edge-on, or tilted toward/away from the lens.
+        val geometricPose = HandPoseClassifier.classifyWithConfidence(pointerWorld, pointerHand)
+        val useGeometricPose = geometricPose != null && geometricPose.confidence >= 0.66f
+        val categoryName = if (useGeometricPose) geometricPose!!.name else modelCategoryName
+        val categoryScore = maxOf(
+            modelCategoryScore,
+            if (useGeometricPose) geometricPose!!.confidence else 0f
+        ).coerceIn(0f, 1f)
+
+        // Either the learned model or the rotation-invariant 3D classifier can confirm a fist.
         val palmGrabPose = categoryName == "Closed_Fist" && categoryScore >= 0.52f
         val palmGrab = if (allowActions) palmGrabLatch.update(palmGrabPose)
             else { palmGrabLatch.reset(); false }
