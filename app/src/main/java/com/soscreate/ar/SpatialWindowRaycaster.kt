@@ -84,6 +84,33 @@ object SpatialWindowRaycaster {
         return SpatialRayHit(nx, ny, distance)
     }
 
+    /**
+     * Intersects a tracked hand ray with a fixed room-space panel plane.
+     * The caller may keep the plane origin fixed during a grab so camera translation
+     * moves the panel without introducing cumulative drift.
+     */
+    fun intersectWorldPlane(
+        ray: WorldRay,
+        centerX: Float,
+        centerY: Float,
+        centerZ: Float,
+        yawDegrees: Float,
+        pitchDegrees: Float
+    ): FloatArray? {
+        val yaw = radians(yawDegrees)
+        val pitch = radians(pitchDegrees)
+        val normal = vec(sin(yaw) * cos(pitch), sin(pitch), -cos(yaw) * cos(pitch))
+        val origin = vec(ray.originX, ray.originY, ray.originZ)
+        val direction = vec(ray.directionX, ray.directionY, ray.directionZ)
+        val center = vec(centerX, centerY, centerZ)
+        val denominator = dot(direction, normal)
+        if (kotlin.math.abs(denominator) <= PARALLEL_EPSILON) return null
+        val distance = dot(subtract(center, origin), normal) / denominator
+        if (!distance.isFinite() || distance <= 0f || distance > 30f) return null
+        val point = add(origin, multiply(direction, distance))
+        return floatArrayOf(point.x, point.y, point.z).takeIf { it.all(Float::isFinite) }
+    }
+
     fun hitWorld(window: VrSpatialWindow, ray: WorldRay): SpatialRayHit? {
         if (!window.worldAnchored || !window.anchorX.isFinite() || !window.anchorY.isFinite() || !window.anchorZ.isFinite()) return null
         val yaw = radians(window.anchorYaw)
