@@ -304,15 +304,21 @@ class StereoSceneView(
     fun currentWorldCameraPose(): WorldCameraPose? = worldCameraPose
 
     fun setWorldCameraPose(pose: WorldCameraPose?) {
-        // The scene does not use horizontal rotation or roll for positioning. ARCore's
-        // full pose is intentionally not allowed to move the windows around.
-        if (pose != null) rawHeadPitch = pose.pitch
-        worldCameraPose = null
-        yaw = 0f
-        roll = 0f
-        pitch = if (keyboardPitchTrackingActive) {
-            headPitchGate.output(rawHeadPitch, ARSettings.keyboardPitchSensitivity(context))
-        } else 0f
+        // ARCore's camera pose is the room coordinate frame. Keeping it intact means
+        // room-anchored panels stay at their real position as the phone moves.
+        worldCameraPose = pose
+        if (pose != null) {
+            rawHeadPitch = pose.pitch
+            yaw = pose.yaw
+            pitch = pose.pitch
+            roll = pose.roll
+        } else {
+            yaw = 0f
+            roll = 0f
+            pitch = if (keyboardPitchTrackingActive) {
+                headPitchGate.output(rawHeadPitch, ARSettings.keyboardPitchSensitivity(context))
+            } else 0f
+        }
         postInvalidateOnAnimation()
     }
 
@@ -362,6 +368,7 @@ class StereoSceneView(
     }
 
     fun setHeadPose(newYaw: Float, newPitch: Float, newRoll: Float) {
+        worldCameraPose = null
         rawHeadPitch = newPitch
         // Horizontal turning and phone roll are ignored. Only the vertical channel
         // is exposed while the keyboard exists in the scene.
