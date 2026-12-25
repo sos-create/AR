@@ -201,7 +201,7 @@ class HeadPoseTracker(
             SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
             val (xAxis, yAxis) = displayAxes()
             SensorManager.remapCoordinateSystem(rotationMatrix, xAxis, yAxis, displayRotationMatrix)
-            SensorManager.getOrientation(displayOrientationMatrix, orientation)
+            SensorManager.getOrientation(displayRotationMatrix, orientation)
             if (fullTrackingEnabled) {
                 updateFullPose(
                     radiansToDegrees(orientation[0]),
