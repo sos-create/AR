@@ -49,8 +49,13 @@ object ARTrackingRuntime {
 
     fun publishPose(yaw: Float, pitch: Float, roll: Float) {
         // The sensor tracker runs alongside ARCore for keyboard pitch fallback. It must
-        // never overwrite a valid visual-inertial 6DoF pose.
-        if (lastWorldPose != null) return
+        // never overwrite a recent visual-inertial 6DoF pose, but it takes over once that
+        // camera pose becomes stale.
+        val currentWorld = lastWorldPose
+        if (currentWorld != null) {
+            if (android.os.SystemClock.elapsedRealtime() - currentWorld.timeMs <= 350L) return
+            clearWorldPose()
+        }
         lastPose = WorldAim(yaw, pitch)
         pendingPose.set(PoseUpdate(yaw, pitch, roll))
         dispatchLatestPose()
@@ -112,9 +117,15 @@ object ARTrackingRuntime {
 
     /** Called when ARCore loses tracking or falls back to the sensor-only camera pipeline. */
     fun clearWorldPose() {
+        val hadWorldPose = lastWorldPose != null
         lastWorldPose = null
         lastPose = WorldAim(0f, 0f)
         pendingWorldPose.set(null)
+        if (hadWorldPose) {
+            main.post {
+                listeners.forEach { it.onTrackingPose(0f, 0f, 0f) }
+            }
+        }
     }
 
     fun publishFrame(bitmap: android.graphics.Bitmap) {
