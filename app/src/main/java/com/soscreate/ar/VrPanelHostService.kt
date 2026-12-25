@@ -65,15 +65,15 @@ class VrPanelHostService : IVrPanelHost.Stub {
             ) ?: error("Android не создал виртуальный дисплей")
             val displayId = virtual.display.displayId
             displays.put(displayId, virtual)?.release()
-            try {
-                if (displays.size == 1) activateSpatialInputMethod()
-                setImeFallbackPolicy(displayId)
-            } catch (error: Throwable) {
-                displays.remove(displayId)?.release()
-                if (displays.isEmpty()) restorePreviousInputMethod()
-                throw error
+            // The virtual display is the essential part. The bundled IME is optional:
+            // a vendor ROM may refuse to switch keyboards, but must not prevent the app
+            // itself from appearing as a spatial window.
+            if (displays.size == 1) {
+                runCatching { activateSpatialInputMethod() }
+                    .onFailure { errorText = "Окно создано; клавиатура AR не активировалась: ${it.message}" }
             }
-            errorText = ""
+            runCatching { setImeFallbackPolicy(displayId) }
+            if (errorText.isBlank()) errorText = ""
             displayId
         } catch (e: Throwable) {
             errorText = "${e.javaClass.simpleName}: ${e.message ?: "ошибка создания виртуального дисплея"}"
