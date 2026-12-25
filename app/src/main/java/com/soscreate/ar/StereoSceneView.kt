@@ -220,7 +220,7 @@ class StereoSceneView(
     var onExit: (() -> Unit)? = null
     var onRecenter: (() -> Unit)? = null
     var onPanelTap: ((Float, Float) -> Unit)? = null
-    var onPanelScroll: ((Float) -> Unit)? = null
+    var onPanelScroll: ((Float, Float) -> Unit)? = null
     var onHomeAction: ((String) -> Unit)? = null
     var onClosePanel: (() -> Unit)? = null
     var onSpatialWindowTap: ((Int, Float, Float) -> Unit)? = null
@@ -476,7 +476,7 @@ class StereoSceneView(
         invalidate()
     }
 
-    private enum class PanelGrabMode { NONE, MOVE, RESIZE }
+    private enum class PanelGrabMode { NONE, MOVE, RESIZE, SCROLL }
     private enum class SpatialGrabMode { NONE, MOVE, RESIZE, TOUCH }
     private enum class KeyboardGrabMode { NONE, MOVE, RESIZE }
 
@@ -587,13 +587,7 @@ class StereoSceneView(
             lastSpread = null
         }
 
-        // Browser scrolling is driven only by the separately detected anatomical left fist.
-        // It does not depend on where the right-hand pointer is aimed; opening the palm or
-        // losing the left hand sends zero from HandGestureEngine and stops the scroll.
-        if (sceneKind == SceneKind.SPACE && input.leftFistScrollDelta != 0f) {
-            onPanelScroll?.invoke(input.leftFistScrollDelta)
-        }
-
+        if (input.pokePressed) dispatchPanelTap(input.x, input.y)
         when (input.buttonSignal) {
             "CLICK" -> dispatchPanelTap(input.x, input.y)
             "DOWN" -> if (sceneKind == SceneKind.SPACE && !quickMenuVisible) beginPanelGrab(input.x, input.y)
@@ -606,20 +600,8 @@ class StereoSceneView(
         lastHandX = input.x
         lastHandY = input.y
 
-        if (input.gesture != lastGesture) {
-            val now = android.os.SystemClock.elapsedRealtime()
-            when (input.gesture) {
-                "Thumb_Up" -> {
-                    if (now - lastRecenterTime >= 1_000L) {
-                        lastRecenterTime = now
-                        onRecenter?.invoke()
-                    }
-                }
-                // Quick clicks are emitted only by the middle/ring fingertip contact gesture.
-                "Victory" -> onExit?.invoke()
-            }
-            lastGesture = input.gesture
-        }
+        // Recenter and exit are explicit UI/system controls; old ad-hoc hand poses are removed.
+        lastGesture = input.gesture
         postInvalidateOnAnimation()
     }
 
@@ -987,10 +969,18 @@ class StereoSceneView(
             }
             // Right side = resize, central/left area = move. The rule is based on
             // normalized window coordinates, not screen orientation or wrist rotation.
-            spatialGrabMode = if (spatialHit.x >= 0.70f) {
-                SpatialGrabMode.RESIZE
-            } else {
-                SpatialGrabMode.MOVE
+            spatialGrabMode = when {
+                spatialHit.x >= 0.86f && spatialHit.y >= 0.82f -> SpatialGrabMode.RESIZE
+                spatialHit.y <= 0.14f -> SpatialGrabMode.MOVE
+                else -> SpatialGrabMode.TOUCH
+            }
+            if (spatialGrabMode == SpatialGrabMode.TOUCH) {
+                spatialTouchDisplayId = window.displayId
+                lastSpatialTouchX = spatialHit.x
+                lastSpatialTouchY = spatialHit.y
+                onSpatialWindowTouch?.invoke(
+                    window.displayId, MotionEvent.ACTION_DOWN, spatialHit.x, spatialHit.y
+                )
             }
             panelGrabMode = PanelGrabMode.NONE
             return
@@ -1007,10 +997,10 @@ class StereoSceneView(
 
         val localX = (px - panel.left) / panel.width()
         val localY = (py - panel.top) / panel.height()
-        panelGrabMode = if (localX >= 0.70f) {
-            PanelGrabMode.RESIZE
-        } else {
-            PanelGrabMode.MOVE
+        panelGrabMode = when {
+            localX >= 0.86f && localY >= 0.82f -> PanelGrabMode.RESIZE
+            localY <= 0.14f -> PanelGrabMode.MOVE
+            else -> PanelGrabMode.SCROLL
         }
         panelGrabLastX = x
         panelGrabLastY = y
@@ -1192,6 +1182,13 @@ class StereoSceneView(
                 val target = (panelGrabStartScale * radius / panelGrabStartRadius)
                     .coerceIn(0.58f, 1.65f)
                 panelScale += (target - panelScale) * 0.30f
+            }
+            PanelGrabMode.SCROLL -> {
+                val deltaX = x - panelGrabLastX
+                val deltaY = y - panelGrabLastY
+                if (kotlin.math.abs(deltaX) > 0.0005f || kotlin.math.abs(deltaY) > 0.0005f) {
+                    onPanelScroll?.invoke(deltaX, deltaY)
+                }
             }
             PanelGrabMode.NONE -> Unit
         }
@@ -2521,7 +2518,7 @@ class StereoSceneView(
         val panel = panelRect(eye, true)
 
         if (panel.contains(px, py)) {
-            onPanelScroll?.invoke(verticalDelta)
+            onPanelScroll?.invoke(0f, verticalDelta)
         }
     }
 

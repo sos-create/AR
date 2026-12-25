@@ -61,6 +61,7 @@ class ArCoreCameraFeed(
         Thread(runnable, "ARCore-Hand-Inference").apply { isDaemon = true }
     }
     private val inferenceBusy = AtomicBoolean(false)
+    private val engineCloseScheduled = AtomicBoolean(false)
     @Volatile private var running = false
     @Volatile private var closed = false
     private var worker: Thread? = null
@@ -80,17 +81,30 @@ class ArCoreCameraFeed(
     }
 
     fun close() {
-        if (closed) return
-        running = false
-        worker?.interrupt()
-        if (Thread.currentThread() !== worker) runCatching { worker?.join(1_600L) }
-        worker = null
-        closed = true
-        inferenceExecutor.shutdown()
-        runCatching { inferenceExecutor.awaitTermination(900L, TimeUnit.MILLISECONDS) }
-        inferenceExecutor.shutdownNow()
-        runCatching { gestureEngine.close() }
-        poseHistory.clear()
+        if (!closed) {
+            closed = true
+            running = false
+            worker?.interrupt()
+            if (Thread.currentThread() !== worker) runCatching { worker?.join(1_600L) }
+            worker = null
+            poseHistory.clear()
+        }
+        closeGestureEngineAfterInference()
+    }
+
+    /** Queue native recognizer close after any in-flight recognizeForVideo call. */
+    private fun closeGestureEngineAfterInference() {
+        if (!engineCloseScheduled.compareAndSet(false, true)) return
+        try {
+            inferenceExecutor.execute { runCatching { gestureEngine.close() } }
+            inferenceExecutor.shutdown()
+        } catch (_: Exception) {
+            Thread({
+                inferenceExecutor.shutdown()
+                runCatching { inferenceExecutor.awaitTermination(20L, TimeUnit.SECONDS) }
+                runCatching { gestureEngine.close() }
+            }, "ARCore-Hand-Shutdown").apply { isDaemon = true; start() }
+        }
     }
 
     private fun reportStatus(message: String, force: Boolean = false) {
@@ -118,8 +132,10 @@ class ArCoreCameraFeed(
             // Prefer the smallest 30 FPS camera stream. Picking a large 720p/1080p
             // stream and converting every pixel to RGB was overheating mid-range phones.
             val chosen = candidates
-                .filter { it.imageSize.width >= 240 && it.imageSize.height >= 180 }
+                .filter { it.imageSize.width >= 640 && it.imageSize.height >= 360 }
                 .minByOrNull { it.imageSize.width.toLong() * it.imageSize.height.toLong() }
+                ?: candidates.filter { it.imageSize.width >= 480 && it.imageSize.height >= 320 }
+                    .minByOrNull { it.imageSize.width.toLong() * it.imageSize.height.toLong() }
                 ?: candidates.minByOrNull { it.imageSize.width.toLong() * it.imageSize.height.toLong() }
             if (chosen != null) current.cameraConfig = chosen
 
@@ -191,10 +207,7 @@ class ArCoreCameraFeed(
             runCatching { session?.close() }
             if (textureId != 0) runCatching { GLES20.glDeleteTextures(1, intArrayOf(textureId), 0) }
             egl?.let(::destroyEglContext)
-            inferenceExecutor.shutdown()
-            runCatching { inferenceExecutor.awaitTermination(800L, TimeUnit.MILLISECONDS) }
-            inferenceExecutor.shutdownNow()
-            runCatching { gestureEngine.close() }
+            closeGestureEngineAfterInference()
         }
     }
 
@@ -239,7 +252,7 @@ class ArCoreCameraFeed(
         val yBase = y.position()
         val uBase = u.position()
         val vBase = v.position()
-        val sampleStep = maxOf(1, kotlin.math.ceil(maxOf(width, height) / 480f).toInt())
+        val sampleStep = maxOf(1, kotlin.math.ceil(maxOf(width, height) / 640f).toInt())
         val outputWidth = (width + sampleStep - 1) / sampleStep
         val outputHeight = (height + sampleStep - 1) / sampleStep
         val pixels = IntArray(outputWidth * outputHeight)

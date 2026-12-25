@@ -175,11 +175,12 @@ class ARSpaceActivity : ComponentActivity(), ARTrackingRuntime.Listener {
         SpatialPanelController.addFrameListener(spatialWindowsListener!!)
         scene.setInstalledApps(loadInstalledApps())
         scene.onPanelTap = { x, y -> dispatchWebTap(x, y) }
-        scene.onPanelScroll = { verticalDelta ->
+        scene.onPanelScroll = { deltaX, deltaY ->
             if (browserVisible) {
-                val scrollPixels = (-verticalDelta * PANEL_HEIGHT * 1.8f).toInt()
-                if (scrollPixels != 0) {
-                    webView.evaluateJavascript("window.scrollBy(0, $scrollPixels)", null)
+                val scrollX = (-deltaX * PANEL_WIDTH * 1.8f).toInt()
+                val scrollY = (-deltaY * PANEL_HEIGHT * 1.8f).toInt()
+                if (scrollX != 0 || scrollY != 0) {
+                    webView.evaluateJavascript("window.scrollBy($scrollX, $scrollY)", null)
                 }
             }
         }
