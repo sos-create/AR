@@ -37,7 +37,7 @@ class CameraFeed(
     private val analyzerExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val inferenceExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val inferenceBusy = AtomicBoolean(false)
-    private val inferenceFrameGate = InferenceFrameGate(skipEvery = 1)
+    private val inferenceFrameGate = InferenceFrameGate(skipEvery = 3)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val gestureEngine = HandGestureEngine(appContext, onHandInput, onGestureStatus, headPoseAt)
 
@@ -293,23 +293,21 @@ class CameraFeed(
 
         // Sample only what is needed for the headset feed. Some camera HALs ignore the
         // requested 320x240 size and still return 640x480 or larger YUV buffers.
-        val sampleStep = maxOf(1, kotlin.math.ceil(
-            maxOf(frameWidth, frameHeight) / 640f
-        ).toInt())
-        val outputWidth = (frameWidth + sampleStep - 1) / sampleStep
-        val outputHeight = (frameHeight + sampleStep - 1) / sampleStep
+        val scale = minOf(1f, 512f / maxOf(frameWidth, frameHeight).toFloat())
+        val outputWidth = (frameWidth * scale).toInt().coerceAtLeast(1)
+        val outputHeight = (frameHeight * scale).toInt().coerceAtLeast(1)
         val colors = IntArray(outputWidth * outputHeight)
         var output = 0
 
         for (row in 0 until outputHeight) {
-            val sourceRow = row * sampleStep
+            val sourceRow = row * frameHeight / outputHeight
             val yRow = yBase + sourceRow * yRowStride
             val chromaRow = sourceRow / 2
             val uRow = uBase + chromaRow * uRowStride
             val vRow = vBase + chromaRow * vRowStride
 
             for (column in 0 until outputWidth) {
-                val sourceColumn = column * sampleStep
+                val sourceColumn = column * frameWidth / outputWidth
                 val y = (yBuffer.get(yRow + sourceColumn * yPixelStride).toInt() and 0xFF) - 16
                 val chromaColumn = sourceColumn / 2
                 val u = (uBuffer.get(uRow + chromaColumn * uPixelStride).toInt() and 0xFF) - 128

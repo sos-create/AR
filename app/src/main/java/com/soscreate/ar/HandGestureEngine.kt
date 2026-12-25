@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.os.SystemClock
 import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.tasks.core.BaseOptions
+import com.google.mediapipe.tasks.core.Delegate
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.gesturerecognizer.GestureRecognizer
 import java.nio.ByteBuffer
@@ -97,46 +98,42 @@ class HandGestureEngine(
         }
     }
 
+    private fun createRecognizer(bytes: ByteArray, delegate: Delegate?): GestureRecognizer {
+        val buffer = ByteBuffer.allocateDirect(bytes.size)
+        buffer.put(bytes)
+        buffer.rewind()
+        val base = BaseOptions.builder().setModelAssetBuffer(buffer)
+        if (delegate != null) base.setDelegate(delegate)
+        val options = GestureRecognizer.GestureRecognizerOptions.builder()
+            .setBaseOptions(base.build())
+            .setRunningMode(RunningMode.VIDEO)
+            .setNumHands(2)
+            .setMinHandDetectionConfidence(0.35f)
+            .setMinHandPresenceConfidence(0.40f)
+            .setMinTrackingConfidence(0.35f)
+            .build()
+        return GestureRecognizer.createFromOptions(appContext, options)
+    }
+
     private fun initialize() {
         try {
-            onStatus("Загрузка модели распознавания рук…")
+            onStatus("Загрузка модели рук · подготовка GPU…")
             val bytes = obtainModel()
             if (closed) return
-            val directBuffer = ByteBuffer.allocateDirect(bytes.size)
-            directBuffer.put(bytes)
-            directBuffer.rewind()
-
-            val options = GestureRecognizer.GestureRecognizerOptions.builder()
-                .setBaseOptions(
-                    BaseOptions.builder()
-                        .setModelAssetBuffer(directBuffer)
-                        .build()
-                )
-                .setRunningMode(RunningMode.VIDEO)
-                .setNumHands(2)
-                .setMinHandDetectionConfidence(0.45f)
-                .setMinHandPresenceConfidence(0.45f)
-                .setMinTrackingConfidence(0.45f)
-                .build()
-
-            val created = GestureRecognizer.createFromOptions(appContext, options)
-            if (closed) {
-                created.close()
-                return
+            val pair = try {
+                createRecognizer(bytes, Delegate.GPU) to "GPU"
+            } catch (gpuError: Throwable) {
+                onStatus("GPU недоступен · включаю CPU-режим распознавания")
+                createRecognizer(bytes, null) to "CPU"
             }
-            synchronized(this) {
-                if (closed) {
-                    created.close()
-                    return
-                }
-                recognizer = created
-            }
-            onStatus(
-                if (calibrationActive) "Модель рук готова · профиль калибруется"
-                else "Модель рук готова · ray, pinch, poke и grab активны"
-            )
-        } catch (error: Exception) {
-            onStatus("Жесты недоступны: " + (error.message ?: "ошибка модели"))
+            val created = pair.first
+            val backend = pair.second
+            if (closed) { created.close(); return }
+            synchronized(this) { if (closed) { created.close(); return }; recognizer = created }
+            onStatus(if (calibrationActive) "Руки отслеживаются · $backend · профиль калибруется"
+                else "Отслеживание рук активно · $backend · до 2 рук")
+        } catch (error: Throwable) {
+            onStatus("Жесты недоступны: " + (error.message ?: error.javaClass.simpleName))
         }
     }
 
@@ -417,7 +414,7 @@ class HandGestureEngine(
 
         // Palm grab uses the model's stable closed-fist class and steers from the palm centre,
         // not from the curled index fingertip.
-        val palmGrabPose = categoryName == "Closed_Fist" && categoryScore >= 0.62f
+        val palmGrabPose = categoryName == "Closed_Fist" && categoryScore >= 0.52f
         val palmGrab = if (allowActions) palmGrabLatch.update(palmGrabPose)
             else { palmGrabLatch.reset(); false }
 

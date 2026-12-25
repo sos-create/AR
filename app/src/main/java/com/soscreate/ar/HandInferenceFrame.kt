@@ -4,11 +4,11 @@ import android.graphics.Bitmap
 import kotlin.math.roundToInt
 
 /**
- * MediaPipe gets a 640-pixel long edge so small fingertips keep enough image detail.
+ * The camera pipeline supplies a 512-pixel long edge to balance detail and latency.
  * The camera stream is still capped and inference remains latest-frame-only.
  */
 object HandInferenceFrame {
-    private const val MAX_DIMENSION = 640
+    private const val MAX_DIMENSION = 512
 
     fun copyForModel(source: Bitmap): Bitmap? {
         if (source.isRecycled || source.width <= 0 || source.height <= 0) return null

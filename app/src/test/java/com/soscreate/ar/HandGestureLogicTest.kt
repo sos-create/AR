@@ -24,10 +24,12 @@ class HandGestureLogicTest {
         p[4]=HandPoint(0.35f,0f,0f);p[8]=HandPoint(0.65f,0f,0f)
         assertEquals(0.30f,HandGestureLogic.pinchRatio(p)!!,0.0001f)
     }
-    @Test fun pinchHysteresisRejectsSingleFrameNoise(){
-        val f=PinchRatioFilter()
-        assertFalse(f.update(0.20f));assertTrue(f.update(0.20f));assertTrue(f.update(0.36f))
-        assertFalse(f.update(0.50f));assertFalse(f.isActive())
+    @Test fun strongPinchIsRecognizedOnFirstStableFrame(){
+        val f=PinchRatioFilter(); assertTrue(f.update(0.20f)); assertTrue(f.isActive())
+    }
+    @Test fun normalPinchNeedsTwoFramesAndUsesHysteresis(){
+        val f=PinchRatioFilter(); assertFalse(f.update(0.30f)); assertTrue(f.update(0.30f))
+        assertTrue(f.update(0.42f)); assertFalse(f.update(0.52f))
     }
     @Test fun pinchCanRearmAfterRelease(){
         val f=PinchRatioFilter()

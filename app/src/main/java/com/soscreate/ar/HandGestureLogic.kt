@@ -6,8 +6,8 @@ import kotlin.math.sqrt
 /** Geometry shared by hand-ray, pinch and direct-poke interactions. */
 object HandGestureLogic {
     const val CAMERA_CROP_SCALE = 0.82f
-    const val PINCH_ENTER_RATIO = 0.30f
-    const val PINCH_EXIT_RATIO = 0.43f
+    const val PINCH_ENTER_RATIO = 0.34f
+    const val PINCH_EXIT_RATIO = 0.50f
     const val MIN_GESTURE_CONFIDENCE = 0.58f
     const val THUMB_TIP_EXTENSION = 0.08f
 
@@ -43,12 +43,11 @@ object HandGestureLogic {
 
     fun describeGesture(name:String):String=when(name){
         "RAY" -> "Рука наведена · указательный луч"
-        "PINCH" -> "Pinch · выбор"
-        "PINCH_DRAG" -> "Pinch удерживается · перетаскивание"
-        "POKE" -> "Poke · прямое касание указательным пальцем"
-        "PALM_GRAB" -> "Palm grab · захват ладонью"
-        "PALM_PINCH" -> "Palm pinch · системное меню"
-        "TWO_HAND" -> "Две руки · изменение размера"
+        "PINCH" -> "Два касания пальцев · нажатие"
+        "PINCH_DRAG" -> "Удержание · перетаскивание"
+        "PALM_GRAB" -> "Кулак · захват окна"
+        "PALM_PINCH" -> "Щипок ладонью · системное меню"
+        "TWO_HAND" -> "Две руки обнаружены"
         else -> "Ожидание жеста"
     }
 
@@ -60,11 +59,11 @@ object HandGestureLogic {
 
 /** Pinch enter/release hysteresis filters noisy fingertip distance. */
 class PinchRatioFilter(
-    private val enterRatio:Float=0.30f,
-    private val exitRatio:Float=0.43f,
-    private val strongContactRatio:Float=0.22f,
+    private val enterRatio:Float=0.34f,
+    private val exitRatio:Float=0.50f,
+    private val strongContactRatio:Float=0.24f,
     private val normalEnterFramesRequired:Int=2,
-    private val strongEnterFramesRequired:Int=2
+    private val strongEnterFramesRequired:Int=1
 ){
     private var active=false
     private var enterFrames=0

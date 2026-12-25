@@ -254,19 +254,19 @@ class ArCoreCameraFeed(
         val yBase = y.position()
         val uBase = u.position()
         val vBase = v.position()
-        val sampleStep = maxOf(1, kotlin.math.ceil(maxOf(width, height) / 640f).toInt())
-        val outputWidth = (width + sampleStep - 1) / sampleStep
-        val outputHeight = (height + sampleStep - 1) / sampleStep
+        val scale = minOf(1f, 512f / maxOf(width, height).toFloat())
+        val outputWidth = (width * scale).toInt().coerceAtLeast(1)
+        val outputHeight = (height * scale).toInt().coerceAtLeast(1)
         val pixels = IntArray(outputWidth * outputHeight)
         var output = 0
         for (row in 0 until outputHeight) {
-            val sourceRow = row * sampleStep
+            val sourceRow = row * height / outputHeight
             val yRow = yBase + sourceRow * yPlane.rowStride
             val chromaRow = sourceRow / 2
             val uRow = uBase + chromaRow * uPlane.rowStride
             val vRow = vBase + chromaRow * vPlane.rowStride
             for (column in 0 until outputWidth) {
-                val sourceColumn = column * sampleStep
+                val sourceColumn = column * width / outputWidth
                 val luminance = (((y.get(yRow + sourceColumn * yPlane.pixelStride).toInt() and 0xFF) - 16)
                     .coerceAtLeast(0)) * 298
                 val chromaColumn = sourceColumn / 2

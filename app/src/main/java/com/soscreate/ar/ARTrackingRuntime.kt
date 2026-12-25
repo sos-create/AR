@@ -32,6 +32,8 @@ object ARTrackingRuntime {
     private val poseDispatchScheduled = AtomicBoolean(false)
     private val pendingWorldPose = AtomicReference<WorldCameraPose?>(null)
     private val worldPoseDispatchScheduled = AtomicBoolean(false)
+    private val pendingInput = AtomicReference<HandInput?>(null)
+    private val inputDispatchScheduled = AtomicBoolean(false)
 
     @Volatile private var lastPose = WorldAim(0f, 0f)
     @Volatile private var lastWorldPose: WorldCameraPose? = null
@@ -117,15 +119,9 @@ object ARTrackingRuntime {
 
     /** Called when ARCore loses tracking or falls back to the sensor-only camera pipeline. */
     fun clearWorldPose() {
-        val hadWorldPose = lastWorldPose != null
         lastWorldPose = null
-        lastPose = WorldAim(0f, 0f)
         pendingWorldPose.set(null)
-        if (hadWorldPose) {
-            main.post {
-                listeners.forEach { it.onTrackingPose(0f, 0f, 0f) }
-            }
-        }
+        // Do not publish a fake zero-angle pose during ARCore fallback.
     }
 
     fun publishFrame(bitmap: android.graphics.Bitmap) {
@@ -157,7 +153,22 @@ object ARTrackingRuntime {
     }
 
     fun publishInput(input: HandInput) {
-        main.post { listeners.forEach { it.onTrackingInput(input) } }
+        pendingInput.set(input)
+        dispatchLatestInput()
+    }
+
+    private fun dispatchLatestInput() {
+        if (!inputDispatchScheduled.compareAndSet(false, true)) return
+        val posted = main.post {
+            val input = pendingInput.getAndSet(null)
+            if (input != null) listeners.forEach { it.onTrackingInput(input) }
+            inputDispatchScheduled.set(false)
+            if (pendingInput.get() != null) dispatchLatestInput()
+        }
+        if (!posted) {
+            inputDispatchScheduled.set(false)
+            pendingInput.set(null)
+        }
     }
 
     fun publishCameraStatus(status: String) {

@@ -6,9 +6,9 @@ data class SmoothedHandLandmarks(val image:List<HandPoint>,val world:List<HandPo
 
 /** Damp landmark jitter while retaining fast response to deliberate finger motion. */
 class HandLandmarkSmoother(
-    private val slowAlpha:Float=0.46f,
-    private val fastAlpha:Float=0.84f,
-    private val fastMotionThreshold:Float=0.026f,
+    private val slowAlpha:Float=0.68f,
+    private val fastAlpha:Float=0.92f,
+    private val fastMotionThreshold:Float=0.020f,
     private val resetGapMs:Long=260L
 ){
     private var previousImage:List<HandPoint>?=null
