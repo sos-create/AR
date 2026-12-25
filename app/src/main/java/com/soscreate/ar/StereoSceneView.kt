@@ -556,7 +556,7 @@ class StereoSceneView(
             worldClickAnchor.latch(null, clickMarkerUntilMs)
         }
         quickMenuProgress = input.quickMenuProgress.coerceIn(0f, 1f)
-        if (input.quickMenuOpened) {
+        if (sceneKind != SceneKind.SPACE && input.quickMenuOpened) {
             quickMenuVisible = true
             quickAppsPage = 0
             panelGrabMode = PanelGrabMode.NONE
@@ -732,19 +732,26 @@ class StereoSceneView(
     }
 
     private fun createBrowserKeyboardState(): VrSpatialKeyboardState {
-        val worldAnchor = browserSpatialWindow()?.let { SpatialKeyboardAnchor.below(it) }
+        // Capture the keyboard's position once when it is shown. With ARCore tracking it
+        // stays at that room-space point; without a valid world pose it stays at a stable
+        // head-relative offset. It is not reattached to a moving browser panel every frame.
+        val targetYaw = yaw + panelAnchorYaw
+        val targetPitch = (pitch + panelAnchorPitch - KEYBOARD_PITCH_OFFSET).coerceIn(-38f, 38f)
+        val worldAnchor = worldAnchorPoint(targetYaw, targetPitch, 2.35f)
+        val worldLocked = worldAnchor != null
         return VrSpatialKeyboardState(
             displayId = BROWSER_KEYBOARD_DISPLAY_ID,
-            anchorYaw = panelAnchorYaw,
-            anchorPitch = if (worldAnchor != null) panelAnchorPitch
-                else (panelAnchorPitch - KEYBOARD_PITCH_OFFSET).coerceIn(-38f, 38f),
+            anchorYaw = if (worldLocked) targetYaw else panelAnchorYaw,
+            anchorPitch = if (worldLocked) targetPitch else
+                (panelAnchorPitch - KEYBOARD_PITCH_OFFSET).coerceIn(-38f, 38f),
             distance = 2.35f,
             scale = KEYBOARD_DEFAULT_SCALE,
-            headLocked = false,
-            worldAnchored = worldAnchor != null,
+            headLocked = !worldLocked,
+            worldAnchored = worldLocked,
             anchorX = worldAnchor?.get(0) ?: Float.NaN,
             anchorY = worldAnchor?.get(1) ?: Float.NaN,
-            anchorZ = worldAnchor?.get(2) ?: Float.NaN
+            anchorZ = worldAnchor?.get(2) ?: Float.NaN,
+            independentlyPositioned = true
         )
     }
 
@@ -1328,7 +1335,7 @@ class StereoSceneView(
         if (sceneKind == SceneKind.SPACE && spatialKeyboard != null) {
             drawSpatialKeyboard(canvas, eye, leftEye)
         }
-        if (quickMenuVisible) drawQuickMenu(canvas, eye)
+        if (sceneKind != SceneKind.SPACE && quickMenuVisible) drawQuickMenu(canvas, eye)
 
         drawHandSkeleton(canvas, eye)
         drawPointer(canvas, eye, leftEye)
@@ -2502,6 +2509,12 @@ class StereoSceneView(
     }
 
     private fun dispatchHomePanelTap(x: Float, y: Float) {
+        if (sceneKind == SceneKind.SPACE) {
+            if (x in 0.06f..0.94f && y in 0.42f..0.82f) {
+                onHomeAction?.invoke("browser")
+            }
+            return
+        }
         if (homePage == 0) {
             when {
                 y in 0.38f..0.64f && x in 0.04f..0.48f ->
