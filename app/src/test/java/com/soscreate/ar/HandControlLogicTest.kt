@@ -26,7 +26,7 @@ class HandControlLogicTest {
         assertEquals(PinchButtonController.Signal.NONE, controller.update(true, true, 949L))
         assertEquals(PinchButtonController.Signal.DOWN, controller.update(true, true, 950L))
         assertTrue(controller.isHeld)
-        assertEquals(PinchButtonController.Signal.UP, controller.update(false, true, 840L))
+        assertEquals(PinchButtonController.Signal.UP, controller.update(false, true, 960L))
         assertFalse(controller.isHeld)
     }
 
@@ -52,8 +52,9 @@ class HandControlLogicTest {
     fun aSingleLongContactStartsDragInsteadOfArmingClick() {
         val controller = PinchButtonController()
         assertEquals(PinchButtonController.Signal.NONE, controller.update(true, true, 0L))
-        assertEquals(PinchButtonController.Signal.DOWN, controller.update(true, true, 700L))
-        assertEquals(PinchButtonController.Signal.UP, controller.update(false, true, 750L))
+        assertEquals(PinchButtonController.Signal.NONE, controller.update(true, true, 849L))
+        assertEquals(PinchButtonController.Signal.DOWN, controller.update(true, true, 850L))
+        assertEquals(PinchButtonController.Signal.UP, controller.update(false, true, 900L))
         assertFalse(controller.isHeld)
     }
 

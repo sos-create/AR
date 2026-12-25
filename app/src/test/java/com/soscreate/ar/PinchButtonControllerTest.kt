@@ -45,11 +45,11 @@ class PinchButtonControllerTest {
     }
 
     @Test
-    fun oneUninterruptedLongContactStartsDragOnlyAfter700Ms() {
+    fun oneUninterruptedLongContactStartsDragOnlyAfter850Ms() {
         val c = PinchButtonController()
         assertEquals(PinchButtonController.Signal.NONE, c.update(true, true, 100L))
-        assertEquals(PinchButtonController.Signal.NONE, c.update(true, true, 799L))
-        assertEquals(PinchButtonController.Signal.DOWN, c.update(true, true, 800L))
+        assertEquals(PinchButtonController.Signal.NONE, c.update(true, true, 949L))
+        assertEquals(PinchButtonController.Signal.DOWN, c.update(true, true, 950L))
         assertTrue(c.isHeld)
         assertEquals(PinchButtonController.Signal.NONE, c.update(true, true, 900L))
         assertEquals(PinchButtonController.Signal.UP, c.update(false, true, 920L))
@@ -91,8 +91,8 @@ class PinchButtonControllerTest {
     fun losingHandDuringDragReleasesIt() {
         val c = PinchButtonController()
         c.update(true, true, 100L)
-        assertEquals(PinchButtonController.Signal.DOWN, c.update(true, true, 800L))
-        assertEquals(PinchButtonController.Signal.UP, c.update(false, false, 820L))
+        assertEquals(PinchButtonController.Signal.DOWN, c.update(true, true, 950L))
+        assertEquals(PinchButtonController.Signal.UP, c.update(false, false, 970L))
         assertFalse(c.isHeld)
     }
 
@@ -100,7 +100,7 @@ class PinchButtonControllerTest {
     fun resetReleasesAnActiveDrag() {
         val c = PinchButtonController()
         c.update(true, true, 100L)
-        c.update(true, true, 800L)
+        c.update(true, true, 950L)
         assertEquals(PinchButtonController.Signal.UP, c.reset())
         assertEquals(PinchButtonController.Signal.NONE, c.reset())
     }
