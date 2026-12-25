@@ -6,8 +6,9 @@ import org.junit.Test
 
 class PinchRatioFilterTest {
     @Test
-    fun contactNeedsTwoFramesEvenWhenFingertipsAreClearlyTouching() {
+    fun weakContactNeedsThreeFramesWhileClearContactNeedsTwo() {
         val filter = PinchRatioFilter()
+        assertFalse(filter.update(0.27f))
         assertFalse(filter.update(0.27f))
         assertTrue(filter.update(0.27f))
     }
@@ -70,8 +71,9 @@ class PinchRatioFilterTest {
             assertTrue(filter.update(0.38f))
             assertTrue(filter.update(0.42f))
             assertFalse(filter.update(0.42f))
-            assertFalse(filter.update(0.12f))
-            assertTrue(filter.update(0.12f))
         }
+        // A fresh pair of frames can always start the next contact after release.
+        assertFalse(filter.update(0.12f))
+        assertTrue(filter.update(0.12f))
     }
 }
