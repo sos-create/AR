@@ -93,6 +93,7 @@ class HandTrackingForegroundService : LifecycleService() {
                     mainHandler.post {
                         if (started && arCoreFeed != null) {
                             ARTrackingRuntime.publishCameraStatus(message + " · включаю резервное 3DoF-отслеживание")
+                            ARTrackingRuntime.clearWorldPose()
                             arCoreFeed?.close()
                             arCoreFeed = null
                             startSensorCameraTracking(rotation)
