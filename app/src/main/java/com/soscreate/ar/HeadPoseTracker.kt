@@ -13,7 +13,7 @@ import android.view.Surface
 import android.view.WindowManager
 import kotlin.math.PI
 
-/** Stable 3DoF head pose plus a short timestamped history for camera-to-room hand rays. */
+/** Full 3DoF inertial fallback plus a timestamped history for camera-to-room hand rays. */
 class HeadPoseTracker(
     context: Context,
     private val onPose: (yaw: Float, pitch: Float, roll: Float) -> Unit,
@@ -49,6 +49,7 @@ class HeadPoseTracker(
     private var lastTimestamp = 0L
     private var usingGyroscopeFallback = false
     @Volatile private var pitchTrackingEnabled = false
+    @Volatile private var fullTrackingEnabled = false
 
     @Suppress("DEPRECATION")
     private fun displayRotation(): Int = displayRotationOverride ?: if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -104,37 +105,55 @@ class HeadPoseTracker(
         initialized = false
         lastTimestamp = 0L
         synchronized(this) { poseHistory.clear() }
-        if (pitchTrackingEnabled) registerVerticalSensor()
+        if (fullTrackingEnabled || pitchTrackingEnabled) registerSensors()
         else {
             onPose(0f, 0f, 0f)
             addPose(SystemClock.elapsedRealtime())
         }
     }
 
-    /** The only head sensor used here is registered while the spatial keyboard is visible. */
-    fun setPitchTrackingEnabled(enabled: Boolean) {
-        if (pitchTrackingEnabled == enabled) return
-        pitchTrackingEnabled = enabled
-        val change = Runnable {
-            manager.unregisterListener(this)
-            initialized = false
-            lastTimestamp = 0L
-            synchronized(this) { poseHistory.clear() }
-            if (enabled) {
-                registerVerticalSensor()
-            } else {
-                filteredPitch = 0f
-                basePitch = 0f
-                pitch = 0f
-                addPose(SystemClock.elapsedRealtime())
-                onPose(0f, 0f, 0f)
-            }
-        }
+    /** Enables the complete inertial head orientation used while ARCore is unavailable. */
+    fun setFullTrackingEnabled(enabled: Boolean) {
+        if (fullTrackingEnabled == enabled) return
+        fullTrackingEnabled = enabled
+        val change = Runnable { refreshSensorRegistration() }
         val handler = sensorHandler
         if (handler != null) handler.post(change) else change.run()
     }
 
-    private fun registerVerticalSensor() {
+    /** The keyboard can request pitch tracking, but it does not disable full 3DoF tracking. */
+    fun setPitchTrackingEnabled(enabled: Boolean) {
+        if (pitchTrackingEnabled == enabled) return
+        pitchTrackingEnabled = enabled
+        if (fullTrackingEnabled) return
+        val change = Runnable { refreshSensorRegistration() }
+        val handler = sensorHandler
+        if (handler != null) handler.post(change) else change.run()
+    }
+
+    private fun refreshSensorRegistration() {
+        manager.unregisterListener(this)
+        initialized = false
+        lastTimestamp = 0L
+        synchronized(this) { poseHistory.clear() }
+        if (fullTrackingEnabled || pitchTrackingEnabled) {
+            registerSensors()
+        } else {
+            filteredYaw = 0f
+            filteredPitch = 0f
+            filteredRoll = 0f
+            baseYaw = 0f
+            basePitch = 0f
+            baseRoll = 0f
+            yaw = 0f
+            pitch = 0f
+            roll = 0f
+            addPose(SystemClock.elapsedRealtime())
+            onPose(0f, 0f, 0f)
+        }
+    }
+
+    private fun registerSensors() {
         val handler = sensorHandler ?: return
         usingGyroscopeFallback = rotationVector == null
         val primary = rotationVector ?: gyroscope
@@ -160,7 +179,12 @@ class HeadPoseTracker(
     }
 
     fun recenter() {
-        if (pitchTrackingEnabled) {
+        if (fullTrackingEnabled) {
+            baseYaw = filteredYaw
+            basePitch = filteredPitch
+            baseRoll = filteredRoll
+            initialized = true
+        } else if (pitchTrackingEnabled) {
             basePitch = filteredPitch
             initialized = true
         }
@@ -169,7 +193,7 @@ class HeadPoseTracker(
     }
 
     override fun onSensorChanged(event: SensorEvent) {
-        if (!pitchTrackingEnabled) return
+        if (!fullTrackingEnabled && !pitchTrackingEnabled) return
 
         if (event.sensor.type == Sensor.TYPE_ROTATION_VECTOR ||
             event.sensor.type == Sensor.TYPE_GAME_ROTATION_VECTOR
@@ -177,8 +201,17 @@ class HeadPoseTracker(
             SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
             val (xAxis, yAxis) = displayAxes()
             SensorManager.remapCoordinateSystem(rotationMatrix, xAxis, yAxis, displayRotationMatrix)
-            SensorManager.getOrientation(displayRotationMatrix, orientation)
-            updatePitchOnly(radiansToDegrees(orientation[1]), event.timestamp)
+            SensorManager.getOrientation(displayOrientationMatrix, orientation)
+            if (fullTrackingEnabled) {
+                updateFullPose(
+                    radiansToDegrees(orientation[0]),
+                    radiansToDegrees(orientation[1]),
+                    radiansToDegrees(orientation[2]),
+                    event.timestamp
+                )
+            } else {
+                updatePitchOnly(radiansToDegrees(orientation[1]), event.timestamp)
+            }
         } else if (event.sensor.type == Sensor.TYPE_GYROSCOPE && usingGyroscopeFallback) {
             val previous = lastTimestamp
             if (previous == 0L) {
@@ -199,6 +232,50 @@ class HeadPoseTracker(
                 alreadyIntegrated = true
             )
         }
+    }
+
+    private fun updateFullPose(targetYaw: Float, targetPitch: Float, targetRoll: Float, timestamp: Long) {
+        val normalizedYaw = normalizeAngle(targetYaw)
+        val normalizedRoll = normalizeAngle(targetRoll)
+        val previous = lastTimestamp
+        lastTimestamp = timestamp
+        if (!initialized || previous == 0L) {
+            filteredYaw = normalizedYaw
+            filteredPitch = targetPitch
+            filteredRoll = normalizedRoll
+            baseYaw = normalizedYaw
+            basePitch = targetPitch
+            baseRoll = normalizedRoll
+            initialized = true
+            publishPose(timestamp)
+            return
+        }
+
+        val dt = ((timestamp - previous).toDouble() / 1_000_000_000.0)
+            .coerceIn(0.001, 0.08).toFloat()
+        val alpha = (dt / (0.055f + dt)).coerceIn(0.10f, 0.72f)
+        val yawDelta = HeadPoseStability.stabilizeDelta(
+            shortestAngle(normalizedYaw - filteredYaw),
+            dt,
+            deadbandDegrees = 0.12f,
+            maximumDegreesPerSecond = 480f
+        )
+        val pitchDelta = HeadPoseStability.stabilizeDelta(
+            targetPitch - filteredPitch,
+            dt,
+            deadbandDegrees = 0.16f,
+            maximumDegreesPerSecond = 320f
+        )
+        val rollDelta = HeadPoseStability.stabilizeDelta(
+            shortestAngle(normalizedRoll - filteredRoll),
+            dt,
+            deadbandDegrees = 0.14f,
+            maximumDegreesPerSecond = 360f
+        )
+        filteredYaw = normalizeAngle(filteredYaw + yawDelta * alpha)
+        filteredPitch += pitchDelta * alpha
+        filteredRoll = normalizeAngle(filteredRoll + rollDelta * alpha)
+        publishPose(timestamp)
     }
 
     private fun updatePitchOnly(
@@ -231,12 +308,17 @@ class HeadPoseTracker(
     }
 
     private fun publishPose(timestampNs: Long) {
-        // Only pitch is exposed. Horizontal rotation and roll are intentionally discarded.
-        yaw = 0f
-        pitch = if (pitchTrackingEnabled) (filteredPitch - basePitch).coerceIn(-75f, 75f) else 0f
-        roll = 0f
+        if (fullTrackingEnabled) {
+            yaw = shortestAngle(filteredYaw - baseYaw)
+            pitch = (filteredPitch - basePitch).coerceIn(-85f, 85f)
+            roll = shortestAngle(filteredRoll - baseRoll)
+        } else {
+            yaw = 0f
+            pitch = if (pitchTrackingEnabled) (filteredPitch - basePitch).coerceIn(-75f, 75f) else 0f
+            roll = 0f
+        }
         addPose(timestampNs / 1_000_000L)
-        onPose(0f, pitch, 0f)
+        onPose(yaw, pitch, roll)
     }
 
     @Synchronized
