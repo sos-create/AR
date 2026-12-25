@@ -76,11 +76,12 @@ object VrBridgeManager {
                 )
             }
             pairing.getOrElse { throw IllegalStateException("ADB-сопряжение не прошло: ${it.message}", it) }
-            connectAndStart(app, settings.host, settings.connectPort, keyProvider)
+            // Keep the authorized endpoint even if daemon startup needs to be retried.
             app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                 .putString(KEY_HOST, settings.host)
                 .putInt(KEY_PORT, settings.connectPort)
                 .apply()
+            connectAndStart(app, settings.host, settings.connectPort, keyProvider)
         }
     }
 
