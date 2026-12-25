@@ -94,6 +94,42 @@ object HandOwnerFingerprint {
  * continuity after a brief grace window and then reacquire against the saved profile.
  */
 object OwnerHandSelection {
+    /**
+     * A saved owner profile is an optional preference, never a prerequisite for hand tracking.
+     * If no profile exists, accept every detected hand. If profiles exist, prefer matching
+     * hands, keep hands whose side has no profile, and fall back to all hands when every
+     * configured profile fails to match (for example after a camera/hand-position change).
+     */
+    fun selectIndices(
+        handednessLabels: List<String>,
+        candidateFingerprints: List<FloatArray?>,
+        ownerProfiles: Map<String, FloatArray?>,
+        maximumDifference: Float = 0.45f,
+        candidateWristPositions: List<Pair<Float, Float>?> = emptyList(),
+        previousWristBySide: Map<String, Pair<Float, Float>> = emptyMap(),
+        continuityRadius: Float = 0.36f
+    ): List<Int> {
+        val allIndices = handednessLabels.indices.toList()
+        val configuredSides = ownerProfiles.filterValues { it != null && it.isNotEmpty() }.keys
+        if (configuredSides.isEmpty()) return allIndices
+
+        val matched = matchingIndices(
+            handednessLabels = handednessLabels,
+            candidateFingerprints = candidateFingerprints,
+            ownerProfiles = ownerProfiles,
+            maximumDifference = maximumDifference,
+            candidateWristPositions = candidateWristPositions,
+            previousWristBySide = previousWristBySide,
+            continuityRadius = continuityRadius
+        )
+        if (matched.isEmpty()) return allIndices
+
+        val unprofiled = allIndices.filter { index ->
+            handednessLabels.getOrNull(index).orEmpty() !in configuredSides
+        }
+        return (matched + unprofiled).distinct().sorted()
+    }
+
     fun matchingIndices(
         handednessLabels: List<String>,
         candidateFingerprints: List<FloatArray?>,
