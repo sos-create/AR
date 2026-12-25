@@ -50,10 +50,14 @@ object HandOwnerFingerprint {
         }
     }
 
-    /** Mean relative bone-length error. Lower is a closer match. */
+    /**
+     * Robust shape difference. A few world-landmark distances can be distorted by
+     * occlusion or wrist rotation. Ignore the largest 25% of feature errors instead
+     * of allowing a handful of bad landmarks to reject the whole hand.
+     */
     fun difference(reference: FloatArray, candidate: FloatArray): Float {
         if (reference.isEmpty() || reference.size != candidate.size) return Float.POSITIVE_INFINITY
-        var total = 0f
+        val errors = FloatArray(reference.size)
         for (i in reference.indices) {
             val expected = reference[i]
             val actual = candidate[i]
@@ -61,12 +65,16 @@ object HandOwnerFingerprint {
                 return Float.POSITIVE_INFINITY
             }
             val denominator = expected.coerceAtLeast(0.025f)
-            total += kotlin.math.abs(expected - actual) / denominator
+            errors[i] = kotlin.math.abs(expected - actual) / denominator
         }
-        return total / reference.size
+        errors.sort()
+        val keepCount = (errors.size * 0.75f).toInt().coerceAtLeast(1)
+        var total = 0.0
+        for (i in 0 until keepCount) total += errors[i].toDouble()
+        return (total / keepCount).toFloat()
     }
 
-    fun matches(reference: FloatArray, candidate: FloatArray, maxDifference: Float = 0.20f): Boolean =
+    fun matches(reference: FloatArray, candidate: FloatArray, maxDifference: Float = 0.28f): Boolean =
         difference(reference, candidate) <= maxDifference
 
     private fun distance(a: HandVectorPoint, b: HandVectorPoint): Float {
@@ -79,18 +87,19 @@ object HandOwnerFingerprint {
 
 
 /**
- * Selects only hands that match a saved owner profile. At most one hand per
- * MediaPipe handedness label is returned: the closest profile match wins.
- * If two candidates have almost identical scores, that side is rejected rather
- * than guessing which person owns the hand. This is not biometric authentication.
+ * Selects only hands that best match a saved owner profile. When two detections
+ * have similar shape scores, wrist continuity keeps the already selected hand
+ * instead of dropping all input. This is not biometric authentication.
  */
 object OwnerHandSelection {
     fun matchingIndices(
         handednessLabels: List<String>,
         candidateFingerprints: List<FloatArray?>,
         ownerProfiles: Map<String, FloatArray?>,
-        maximumDifference: Float = 0.12f,
-        minimumSeparation: Float = 0.025f
+        maximumDifference: Float = 0.28f,
+        minimumSeparation: Float = 0.025f,
+        candidateWristPositions: List<Pair<Float, Float>?> = emptyList(),
+        previousWristBySide: Map<String, Pair<Float, Float>> = emptyMap()
     ): List<Int> {
         require(maximumDifference > 0f && maximumDifference.isFinite())
         require(minimumSeparation >= 0f && minimumSeparation.isFinite())
@@ -107,15 +116,29 @@ object OwnerHandSelection {
                     index to HandOwnerFingerprint.difference(reference, candidateFingerprints[index]!!)
                 }
                 .filter { it.second.isFinite() && it.second <= maximumDifference }
-                .sortedWith(compareBy<Pair<Int, Float>> { it.second }.thenBy { it.first })
+                .sortedWith(compareBy<Pair<Int, Float>> { it.second }.thenBy { it.first } )
 
             val best = ranked.firstOrNull() ?: return@forEach
             val runnerUp = ranked.getOrNull(1)
-            // Two similarly matching hands are ambiguous; fail closed for this side.
-            if (runnerUp != null && runnerUp.second - best.second < minimumSeparation) {
-                return@forEach
+            val chosen = if (runnerUp != null &&
+                runnerUp.second - best.second < minimumSeparation
+            ) {
+                val previous = previousWristBySide[side]
+                val nearestPrevious = previous?.let { wrist ->
+                    ranked.mapNotNull { (index, _) ->
+                        val candidateWrist = candidateWristPositions.getOrNull(index)
+                            ?: return@mapNotNull null
+                        val dx = candidateWrist.first - wrist.first
+                        val dy = candidateWrist.second - wrist.second
+                        index to sqrt(dx * dx + dy * dy)
+                    }.minByOrNull { it.second }
+                }
+                // Follow the same physical hand when two candidates score similarly.
+                nearestPrevious?.takeIf { it.second <= 0.40f }?.first ?: best.first
+            } else {
+                best.first
             }
-            selected += best.first
+            selected += chosen
         }
         return selected.distinct().sorted()
     }

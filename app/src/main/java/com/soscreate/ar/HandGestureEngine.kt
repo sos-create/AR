@@ -46,7 +46,7 @@ class HandGestureEngine(
 ) {
     companion object {
         private const val MIN_MODEL_BYTES = 1_000_000L
-        private const val OWNER_MATCH_THRESHOLD = 0.12f
+        private const val OWNER_MATCH_THRESHOLD = 0.28f
         private const val CALIBRATION_MIN_SAMPLES = 12
         private const val CALIBRATION_MIN_FRAMES = 32
         private const val CALIBRATION_MAX_FRAMES = 78
@@ -83,6 +83,7 @@ class HandGestureEngine(
     private var lastCalibrationStatus = 0L
     private var lastOwnerStatusAt = 0L
     private val calibrationWristBySide = mutableMapOf<String, Pair<Float, Float>>()
+    private val lastOwnerWristBySide = mutableMapOf<String, Pair<Float, Float>>()
     private val calibrationSamples = mutableMapOf<String, MutableList<FloatArray>>()
 
     init {
@@ -182,7 +183,7 @@ class HandGestureEngine(
             }
             val labels = rawHands.indices.map { index ->
                 handedness.getOrNull(index)?.firstOrNull()
-                    ?.takeIf { it.score() >= 0.55f }
+                    ?.takeIf { it.score() >= 0.25f }
                     ?.categoryName()
                     .orEmpty()
             }
@@ -193,12 +194,23 @@ class HandGestureEngine(
                     )
                 }
             }
+            val wristPositions = rawHands.map { hand ->
+                hand.firstOrNull()?.let { wrist -> wrist.x() to wrist.y() }
+            }
             val actionIndices = OwnerHandSelection.matchingIndices(
                 handednessLabels = labels,
                 candidateFingerprints = fingerprints,
                 ownerProfiles = ownerProfiles,
-                maximumDifference = OWNER_MATCH_THRESHOLD
+                maximumDifference = OWNER_MATCH_THRESHOLD,
+                candidateWristPositions = wristPositions,
+                previousWristBySide = lastOwnerWristBySide
             )
+            actionIndices.forEach { index ->
+                val side = labels.getOrNull(index).orEmpty()
+                wristPositions.getOrNull(index)?.let { wrist ->
+                    if (side.isNotBlank()) lastOwnerWristBySide[side] = wrist
+                }
+            }
             if (actionIndices.isEmpty()) {
                 publishNoHands()
                 val now = SystemClock.elapsedRealtime()
@@ -236,7 +248,7 @@ class HandGestureEngine(
         listOf("Left", "Right").forEach { side ->
             val candidates = hands.indices.filter { index ->
                 val category = handedness.getOrNull(index)?.firstOrNull()
-                category != null && category.score() >= 0.55f && category.categoryName() == side
+                category != null && category.score() >= 0.25f && category.categoryName() == side
             }
             if (candidates.isEmpty()) return@forEach
             val previousWrist = calibrationWristBySide[side]
