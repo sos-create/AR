@@ -477,6 +477,10 @@ class StereoSceneView(
     private var panelGrabLastX = 0f
     private var panelGrabLastY = 0f
     private var panelGrabLastWorldAim: WorldAim? = null
+    private var panelGrabStartWorldHit: FloatArray? = null
+    private var panelGrabStartWorldAnchor: FloatArray? = null
+    private var panelGrabWorldPlaneYaw = 0f
+    private var panelGrabWorldPlanePitch = 0f
     private var panelGrabStartRadius = 1f
     private var panelGrabStartScale = 1f
 
@@ -868,6 +872,8 @@ class StereoSceneView(
         panelGrabMode = PanelGrabMode.NONE
         keyboardGrabMode = KeyboardGrabMode.NONE
         panelGrabLastWorldAim = null
+        panelGrabStartWorldHit = null
+        panelGrabStartWorldAnchor = null
     }
 
     private fun beginPanelGrab(x: Float, y: Float) {
@@ -907,6 +913,21 @@ class StereoSceneView(
             panelGrabLastX = x
             panelGrabLastY = y
             panelGrabLastWorldAim = pointerWorldAim
+            panelGrabStartWorldHit = null
+            panelGrabStartWorldAnchor = null
+            if (window.worldAnchored && !window.headLocked && pointerWorldRay != null) {
+                val anchor = floatArrayOf(window.anchorX, window.anchorY, window.anchorZ)
+                val hit = SpatialWindowRaycaster.intersectWorldPlane(
+                    pointerWorldRay!!, anchor[0], anchor[1], anchor[2],
+                    window.anchorYaw, window.anchorPitch
+                )
+                if (hit != null) {
+                    panelGrabStartWorldHit = hit
+                    panelGrabStartWorldAnchor = anchor
+                    panelGrabWorldPlaneYaw = window.anchorYaw
+                    panelGrabWorldPlanePitch = window.anchorPitch
+                }
+            }
             // Right side = resize, central/left area = move. The rule is based on
             // normalized window coordinates, not screen orientation or wrist rotation.
             spatialGrabMode = if (spatialHit.x >= 0.70f) {
@@ -989,6 +1010,27 @@ class StereoSceneView(
             }
             when (spatialGrabMode) {
                 SpatialGrabMode.MOVE -> {
+                    val startHit = panelGrabStartWorldHit
+                    val startAnchor = panelGrabStartWorldAnchor
+                    val currentRay = pointerWorldRay
+                    val currentPlaneHit = if (startAnchor != null && currentRay != null) {
+                        SpatialWindowRaycaster.intersectWorldPlane(
+                            currentRay, startAnchor[0], startAnchor[1], startAnchor[2],
+                            panelGrabWorldPlaneYaw, panelGrabWorldPlanePitch
+                        )
+                    } else null
+                    if (startHit != null && startAnchor != null && currentPlaneHit != null) {
+                        // Translate the window by the hand's movement on the original grab plane.
+                        // Keeping the initial plane fixed prevents cumulative drift while the
+                        // window itself follows the hand.
+                        onSpatialWindowPoseChanged?.invoke(
+                            window.displayId, window.anchorYaw, window.anchorPitch, window.scale,
+                            window.headLocked,
+                            startAnchor[0] + currentPlaneHit[0] - startHit[0],
+                            startAnchor[1] + currentPlaneHit[1] - startHit[1],
+                            startAnchor[2] + currentPlaneHit[2] - startHit[2]
+                        )
+                    } else {
                     val previousAim = panelGrabLastWorldAim
                     val currentAim = pointerWorldAim
                     val yawDelta = if (previousAim != null && currentAim != null) {
@@ -1007,6 +1049,7 @@ class StereoSceneView(
                         position?.get(1) ?: if (window.worldAnchored) window.anchorY else Float.NaN,
                         position?.get(2) ?: if (window.worldAnchored) window.anchorZ else Float.NaN
                     )
+                    }
                 }
                 SpatialGrabMode.RESIZE -> {
                     val yawDelta = panelGrabLastWorldAim?.let { previous ->
