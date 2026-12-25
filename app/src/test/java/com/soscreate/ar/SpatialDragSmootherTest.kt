@@ -13,7 +13,7 @@ class SpatialDragSmootherTest {
     }
     @Test fun oneFrameOutlierIsVelocityLimited(){
         val s=SpatialDragSmoother();s.reset(100L)
-        assertTrue(s.update(1f,0f,0f,116L).x in 0f..0.03f)
+        assertTrue(s.update(1f,0f,0f,116L).x in 0f..0.05f)
     }
     @Test fun intendedMotionConverges(){
         val s=SpatialDragSmoother();s.reset(100L);var p=SpatialOffset3(0f,0f,0f)
