@@ -438,9 +438,8 @@ class ARSpaceActivity : ComponentActivity(), ARTrackingRuntime.Listener {
         }
         if (trackingRequestStarted) return
 
-        // Windows remain screen-fixed. Do not start ARCore's world-orientation fusion:
-        // the only head-motion sensor is the separate pitch tracker, enabled by the
-        // spatial keyboard callback and unregistered again when that keyboard closes.
+        // ARCore supplies visual-inertial 6DoF pose for world-locked windows. The
+        // IMU-only tracker remains active as a fallback if ARCore cannot track.
         val rotation = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
             display?.rotation ?: android.view.Surface.ROTATION_0
         } else {
@@ -448,7 +447,7 @@ class ARSpaceActivity : ComponentActivity(), ARTrackingRuntime.Listener {
                 .defaultDisplay.rotation
         }
         trackingRequestStarted = true
-        runCatching { ARTrackingRuntime.start(this, rotation, useArCore = false) }
+        runCatching { ARTrackingRuntime.start(this, rotation, useArCore = true) }
             .onFailure {
                 trackingRequestStarted = false
                 scene.setCameraStatus("Не удалось запустить отслеживание рук: ${it.message}")
@@ -465,15 +464,13 @@ class ARSpaceActivity : ComponentActivity(), ARTrackingRuntime.Listener {
     }
 
     override fun onTrackingPose(yaw: Float, pitch: Float, roll: Float) {
-        if (::scene.isInitialized && !isDestroyed) {
+        if (::scene.isInitialized && !isDestroyed && ARTrackingRuntime.currentWorldPose() == null) {
             scene.setHeadPose(yaw, pitch, roll)
-            scene.setWorldCameraPose(ARTrackingRuntime.currentWorldPose())
         }
     }
 
     override fun onTrackingWorldPose(pose: WorldCameraPose) {
-        // Room rotation is intentionally not applied to the scene. The active keyboard
-        // receives pitch-only head movement from HeadPoseTracker.
+        if (::scene.isInitialized && !isDestroyed) scene.setWorldCameraPose(pose)
     }
 
     override fun onTrackingCameraStatus(status: String) {
