@@ -10,6 +10,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: android-build-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   assemble:
     runs-on: ubuntu-latest
@@ -47,6 +51,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # Publish only when this commit changes the app version. Code/docs commits
+          # must not race to create the same release from an older checkout.
+          if git rev-parse HEAD^ >/dev/null 2>&1 && git diff --quiet HEAD^ HEAD -- app/build.gradle.kts; then
+            echo "No app version change in this commit; skipping release publication."
+            exit 0
+          fi
           VERSION="$(sed -nE 's/.*versionName = "([^"]+)".*/\1/p' app/build.gradle.kts | head -n1)"
           test -n "$VERSION"
           TAG="v${VERSION}"
@@ -54,11 +64,17 @@ jobs:
           APK_FILE="AR-Headset-${VERSION}.apk"
           test -s "$APK_SOURCE"
           cp "$APK_SOURCE" "$APK_FILE"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$APK_FILE" --clobber
-          else
-            gh release create "$TAG" "$APK_FILE" \
-              --target "$GITHUB_SHA" \
-              --title "AR Headset ${VERSION}" \
-              --notes "Установка: скачай AR-Headset-${VERSION}.apk и открой его на Android. Модель жестов встроена в APK. ZIP-архив не требуется."
+
+          # Create/find the release through the authenticated API so it is published,
+          # not left as an inaccessible draft with an untagged download URL.
+          RELEASE_ID="$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --jq ".[] | select(.tag_name == \"$TAG\") | .id" | head -n1)"
+          if [ -z "$RELEASE_ID" ]; then
+            RELEASE_ID="$(gh api --method POST "repos/$GITHUB_REPOSITORY/releases" \
+              -f tag_name="$TAG" \
+              -f target_commitish="$GITHUB_SHA" \
+              -f name="AR Headset ${VERSION}" \
+              -f body="Установка: скачай AR-Headset-${VERSION}.apk и открой его на Android. Модель жестов встроена в APK. ZIP-архив не требуется." \
+              -F draft=false -F prerelease=false --jq .id)"
           fi
+          gh release upload "$TAG" "$APK_FILE" --clobber
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" -F draft=false
