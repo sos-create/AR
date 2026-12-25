@@ -64,6 +64,7 @@ class HandGestureEngine(
     private val pinchCursorAnchor = PinchCursorAnchor()
     private val indexCursorFilter = HandCursorFilter()
     private val thumbCursorFilter = HandCursorFilter()
+    private val palmCursorFilter = HandCursorFilter()
     private var activeHandSide = ""
     private var lastMediaPipeTimestampMs = 0L
     private var processedFrameIndex = 0L
@@ -72,7 +73,11 @@ class HandGestureEngine(
     private val palmGrabLatch = StablePoseLatch(2, 2)
     private val pokeDetector = IndexPokeDetector()
     private val quickMenuHoldDetector = QuickMenuHoldDetector(900L, 120L)
+    private val pointerSelector = HandPointerSelector()
     private val handSmoothers = HashMap<String, HandLandmarkSmoother>()
+    private val indexCursorFilter = HandCursorFilter()
+    private val thumbCursorFilter = HandCursorFilter()
+    private val palmCursorFilter = HandCursorFilter()
     private var palmPinchWasActive = false
     private var lastTwoHandSpread: Float? = null
 
@@ -351,138 +356,202 @@ class HandGestureEngine(
     ) {
         if (hands.isEmpty()) { publishNoHands(); return }
 
+        // Do not identify a physical hand by MediaPipe's Left/Right class alone. That label
+        // can flip when a rear-camera hand rolls or fingers become occluded. Track the wrist
+        // across frames instead, and only reset a grab when the tracked wrist is actually lost.
+        val candidates = hands.mapIndexed { localIndex, hand ->
+            val originalIndex = originalIndices[localIndex]
+            val wrist = hand.firstOrNull()
+            val label = handedness.getOrNull(originalIndex)?.firstOrNull()?.categoryName().orEmpty()
+            val categoryScore = categories.getOrNull(originalIndex)?.firstOrNull()?.score() ?: 0f
+            HandPointerCandidate(
+                wristX = wrist?.x() ?: Float.NaN,
+                wristY = wrist?.y() ?: Float.NaN,
+                preferred = QuickMenuGesture.isAnatomicalRightHand(label, true),
+                confidence = categoryScore
+            )
+        }
+        val selection = pointerSelector.select(candidates)
+        if (selection == null) { publishNoHands(); return }
+        val activeIndex = selection.index
+
+        var forceRelease = false
+        if (selection.switched) {
+            indexCursorFilter.reset()
+            thumbCursorFilter.reset()
+            palmCursorFilter.reset()
+            pinchCursorAnchor.reset()
+            pinchRatioFilter.reset()
+            palmGrabLatch.reset()
+            pokeDetector.reset()
+            palmPinchWasActive = false
+            handSmoothers.clear()
+            forceRelease = pinchButtonController.reset() == PinchButtonController.Signal.UP
+        }
+
+        // Stable smoothing channels ("pointer" and "secondary") survive handedness label
+        // changes and MediaPipe output-order changes. The pointer track is kept independent.
         val smoothed = hands.mapIndexed { localIndex, hand ->
             val originalIndex = originalIndices[localIndex]
             val image = hand.map { HandPoint(it.x(), it.y(), it.z()) }
-            val modelWorld = worldHands.getOrNull(originalIndex)?.map { HandPoint(it.x(),it.y(),it.z()) }.orEmpty()
+            val modelWorld = worldHands.getOrNull(originalIndex)
+                ?.map { HandPoint(it.x(), it.y(), it.z()) }.orEmpty()
             val world = if (modelWorld.size >= 21) modelWorld else image
-            val side = handedness.getOrNull(originalIndex)?.firstOrNull()?.categoryName().orEmpty()
-            val key = side.ifBlank { "unknown-$localIndex" }
-            handSmoothers.getOrPut(key) { HandLandmarkSmoother() }.update(image,world,capturedAtMs)
+            val key = if (localIndex == activeIndex) "pointer" else "secondary"
+            handSmoothers.getOrPut(key) { HandLandmarkSmoother() }
+                .update(image, world, capturedAtMs)
         }
-        val imageHands=smoothed.map{it.image}
-        val worldHandsFiltered=smoothed.map{it.world}
+        val imageHands = smoothed.map { it.image }
+        val worldHandsFiltered = smoothed.map { it.world }
 
-        val rightIndices=hands.indices.filter { local ->
-            val label=handedness.getOrNull(originalIndices[local])?.firstOrNull()?.categoryName().orEmpty()
-            QuickMenuGesture.isAnatomicalRightHand(label,true)
-        }
-        val candidates=rightIndices.ifEmpty{hands.indices.toList()}
-        val best=candidates.maxByOrNull { local ->
-            categories.getOrNull(originalIndices[local])?.firstOrNull()?.score() ?: 0f
-        } ?: 0
-        val activeIndex=if(activeHandSide.isNotBlank()){
-            candidates.firstOrNull{local->
-                handedness.getOrNull(originalIndices[local])?.firstOrNull()?.categoryName().orEmpty()==activeHandSide
-            }?:best
-        }else best
+        val sourceIndex = originalIndices[activeIndex]
+        activeHandSide = handedness.getOrNull(sourceIndex)?.firstOrNull()?.categoryName().orEmpty()
+        val pointerHand = imageHands[activeIndex]
+        val pointerWorld = worldHandsFiltered[activeIndex].takeIf { it.size >= 21 } ?: pointerHand
 
-        val previousSide=activeHandSide
-        activeHandSide=handedness.getOrNull(originalIndices[activeIndex])?.firstOrNull()?.categoryName().orEmpty()
-        var forceRelease=false
-        if(previousSide.isNotBlank()&&activeHandSide.isNotBlank()&&previousSide!=activeHandSide){
-            indexCursorFilter.reset(); thumbCursorFilter.reset(); pinchCursorAnchor.reset(); pinchRatioFilter.reset()
-            palmGrabLatch.reset(); pokeDetector.reset(); palmPinchWasActive=false
-            forceRelease=pinchButtonController.reset()==PinchButtonController.Signal.UP
-        }
+        val pinchDistanceRatio = HandGestureLogic.pinchRatio(pointerWorld)
+            ?: HandGestureLogic.pinchRatio(pointerHand)
+        pinchActive = if (allowActions) pinchRatioFilter.update(pinchDistanceRatio)
+            else pinchRatioFilter.reset()
 
-        val pointerHand=imageHands[activeIndex]
-        val pointerWorld=worldHandsFiltered[activeIndex].takeIf{it.size>=21}?:pointerHand
-        val pinchRatio=HandGestureLogic.pinchRatio(pointerWorld)?:HandGestureLogic.pinchRatio(pointerHand)
-        pinchActive=if(allowActions)pinchRatioFilter.update(pinchRatio)else pinchRatioFilter.reset()
+        val category = categories.getOrNull(sourceIndex)?.firstOrNull()
+        val categoryName = category?.categoryName().orEmpty()
+        val categoryScore = (category?.score() ?: 0f).coerceIn(0f, 1f)
 
-        val cursorTime=capturedAtMs.takeIf{it>0L}?:SystemClock.elapsedRealtime()
-        val indexTip=pointerHand.getOrNull(8)
-        val rawIndex=mapToVisibleCrop(bitmap,indexTip?.x?:0.5f,indexTip?.y?:0.5f)
-        val indexCursor=indexCursorFilter.update(rawIndex.first,rawIndex.second,cursorTime)
-        val thumbCursor=pointerHand.getOrNull(4)?.let{tip->
-            val contact=HandGestureLogic.extendThumbTip(tip,pointerHand.getOrNull(3))
-            val raw=mapToVisibleCrop(bitmap,contact.x,contact.y)
-            thumbCursorFilter.update(raw.first,raw.second,cursorTime)
+        // Palm grab uses the model's stable closed-fist class and steers from the palm centre,
+        // not from the curled index fingertip.
+        val palmGrabPose = categoryName == "Closed_Fist" && categoryScore >= 0.62f
+        val palmGrab = if (allowActions) palmGrabLatch.update(palmGrabPose)
+            else { palmGrabLatch.reset(); false }
+
+        val cursorTimeMs = capturedAtMs.takeIf { it > 0L } ?: SystemClock.elapsedRealtime()
+        val indexTip = pointerHand.getOrNull(8)
+        val rawIndex = mapToVisibleCrop(bitmap, indexTip?.x ?: 0.5f, indexTip?.y ?: 0.5f)
+        val filteredIndex = indexCursorFilter.update(rawIndex.first, rawIndex.second, cursorTimeMs)
+
+        val thumbCursor = pointerHand.getOrNull(4)?.let { tip ->
+            val contact = HandGestureLogic.extendThumbTip(tip, pointerHand.getOrNull(3))
+            val raw = mapToVisibleCrop(bitmap, contact.x, contact.y)
+            thumbCursorFilter.update(raw.first, raw.second, cursorTimeMs)
         }
 
-        val originalIndex=originalIndices[activeIndex]
-        val category=categories.getOrNull(originalIndex)?.firstOrNull()
-        val categoryName=category?.categoryName().orEmpty()
-        val categoryScore=(category?.score()?:0f).coerceIn(0f,1f)
-        val palmGrabPose=categoryName=="Closed_Fist"&&categoryScore>=0.62f
-        val palmGrab=if(allowActions)palmGrabLatch.update(palmGrabPose)else{palmGrabLatch.reset();false}
-        val palmFacing=QuickMenuGesture.isPalmFacingCamera(pointerWorld)
-        val palmPinch=allowActions&&pinchActive&&palmFacing
-        val now=SystemClock.elapsedRealtime()
-        val menuOpened=if(allowActions)quickMenuHoldDetector.update(palmPinch,now)else{quickMenuHoldDetector.reset();false}
-        val wasPalmPinch=palmPinchWasActive
-        palmPinchWasActive=palmPinch
-        val suppressPinch=palmPinch||(wasPalmPinch&&!palmPinch)
-        val trackedSignal=if(allowActions&&!suppressPinch){
+        val palmCentre = if (pointerHand.size >= 21) {
+            val indices = intArrayOf(0, 5, 9, 13, 17)
+            val centreX = indices.map { pointerHand[it].x }.average().toFloat()
+            val centreY = indices.map { pointerHand[it].y }.average().toFloat()
+            mapToVisibleCrop(bitmap, centreX, centreY)
+        } else filteredIndex
+        val filteredPalm = palmCursorFilter.update(palmCentre.first, palmCentre.second, cursorTimeMs)
+        val indexCursor = if (palmGrab) filteredPalm else filteredIndex
+
+        val palmFacingCamera = QuickMenuGesture.isPalmFacingCamera(pointerWorld)
+        val palmPinch = allowActions && pinchActive && palmFacingCamera
+        val nowMs = SystemClock.elapsedRealtime()
+        val menuOpened = if (allowActions) quickMenuHoldDetector.update(palmPinch, nowMs)
+            else { quickMenuHoldDetector.reset(); false }
+        val wasPalmPinch = palmPinchWasActive
+        palmPinchWasActive = palmPinch
+        val suppressNormalPinch = palmPinch || (wasPalmPinch && !palmPinch)
+
+        val trackedSignal = if (allowActions && !suppressNormalPinch) {
             pinchButtonController.update(
-                contact=pinchActive||palmGrab,
-                handPresent=true,
-                nowMs=now,
-                allowHold=true,
-                clickOnRelease=pinchActive
+                contact = pinchActive || palmGrab,
+                handPresent = true,
+                nowMs = nowMs,
+                allowHold = true,
+                clickOnRelease = pinchActive
             )
-        }else pinchButtonController.reset()
-        val buttonSignal=if(forceRelease)PinchButtonController.Signal.UP else trackedSignal
+        } else {
+            pinchButtonController.reset()
+        }
+        val buttonSignal = if (forceRelease) PinchButtonController.Signal.UP else trackedSignal
 
-        val protrusion=if(pointerWorld.size>=21){
-            val dx=pointerWorld[5].x-pointerWorld[17].x
-            val dy=pointerWorld[5].y-pointerWorld[17].y
-            val dz=pointerWorld[5].z-pointerWorld[17].z
-            val width=kotlin.math.sqrt(dx*dx+dy*dy+dz*dz).coerceAtLeast(0.0001f)
-            (pointerWorld[5].z-pointerWorld[8].z)/width
-        }else null
-        val pointing=categoryName=="Pointing_Up"&&categoryScore>=0.58f
-        val pokePressed=if(allowActions&&!pinchActive&&!palmGrab&&!palmPinch){
-            pokeDetector.update(pointing,protrusion)
-        }else{pokeDetector.reset();false}
+        // Direct poke uses the index fingertip's depth relative to the index knuckle.
+        val indexProtrusion = if (pointerWorld.size >= 21) {
+            val dx = pointerWorld[5].x - pointerWorld[17].x
+            val dy = pointerWorld[5].y - pointerWorld[17].y
+            val dz = pointerWorld[5].z - pointerWorld[17].z
+            val palmWidth = kotlin.math.sqrt(dx * dx + dy * dy + dz * dz).coerceAtLeast(0.0001f)
+            (pointerWorld[5].z - pointerWorld[8].z) / palmWidth
+        } else null
+        val isPointing = categoryName == "Pointing_Up" && categoryScore >= 0.58f
+        val pokePressed = if (allowActions && !pinchActive && !palmGrab && !palmPinch) {
+            pokeDetector.update(isPointing, indexProtrusion)
+        } else {
+            pokeDetector.reset()
+            false
+        }
 
-        val cursor=pinchCursorAnchor.resolve(indexCursor,thumbCursor,pinchActive,buttonSignal)
-        val worldPose=worldPoseAt(capturedAtMs)
-        val ray=worldPose?.let{CameraRayGeometry.toWorldRay(
-            cursor.first,cursor.second,it,
-            ARSettings.aimYawOffset(appContext),ARSettings.aimPitchOffset(appContext)
-        )}
-        val aim=ray?.toAim()?:headPoseAt(capturedAtMs)?.let{
+        val cursor = pinchCursorAnchor.resolve(
+            indexCursor = indexCursor,
+            thumbCursor = thumbCursor,
+            pinchActive = pinchActive,
+            signal = buttonSignal
+        )
+        val cameraPose = worldPoseAt(capturedAtMs)
+        val worldRay = cameraPose?.let { pose ->
+            CameraRayGeometry.toWorldRay(
+                cursor.first, cursor.second, pose,
+                ARSettings.aimYawOffset(appContext),
+                ARSettings.aimPitchOffset(appContext)
+            )
+        }
+        val worldAim = worldRay?.toAim() ?: headPoseAt(capturedAtMs)?.let { headPose ->
             CameraRayGeometry.toWorldAim(
-                cursor.first,cursor.second,it.yaw,it.pitch,
-                ARSettings.aimYawOffset(appContext),ARSettings.aimPitchOffset(appContext)
+                cursor.first, cursor.second, headPose.yaw, headPose.pitch,
+                ARSettings.aimYawOffset(appContext),
+                ARSettings.aimPitchOffset(appContext)
             )
         }
 
-        val spread=if(hands.size>=2&&allowActions){
-            val a=imageHands[0].firstOrNull(); val b=imageHands[1].firstOrNull()
-            if(a!=null&&b!=null){
-                val dx=(a.x-b.x)*bitmap.width; val dy=(a.y-b.y)*bitmap.height
-                val raw=(hypot(dx,dy)/min(bitmap.width,bitmap.height).toFloat()).coerceIn(0.05f,2f)
-                (lastTwoHandSpread?.let{it+(raw-it)*0.42f}?:raw).also{lastTwoHandSpread=it}
-            }else null
-        }else{lastTwoHandSpread=null;null}
-
-        val debug=imageHands.take(2).map{hand->hand.map{point->
-            val(x,y)=HandGestureLogic.mapToVisibleCropUnclamped(
-                bitmap.width,bitmap.height,point.x,point.y,ARSettings.cropY(appContext)
-            )
-            HandPoint(x,y,point.z)
-        }}
-        val interaction=when{
-            palmPinch->"PALM_PINCH"
-            palmGrab&&pinchButtonController.isHeld->"PALM_GRAB"
-            pinchButtonController.isHeld->"PINCH_DRAG"
-            palmGrab->"PALM_GRAB"
-            pinchActive->"PINCH"
-            pokePressed->"POKE"
-            hands.size>=2->"TWO_HAND"
-            else->"RAY"
+        val twoHandSpread = if (hands.size >= 2 && allowActions) {
+            val wristA = imageHands[0].firstOrNull()
+            val wristB = imageHands[1].firstOrNull()
+            if (wristA != null && wristB != null) {
+                val dx = (wristA.x - wristB.x) * bitmap.width
+                val dy = (wristA.y - wristB.y) * bitmap.height
+                val raw = (hypot(dx, dy) / min(bitmap.width, bitmap.height).toFloat())
+                    .coerceIn(0.05f, 2.0f)
+                (lastTwoHandSpread?.let { it + (raw - it) * 0.42f } ?: raw).also {
+                    lastTwoHandSpread = it
+                }
+            } else null
+        } else {
+            lastTwoHandSpread = null
+            null
         }
-        onInput(HandInput(
-            x=cursor.first,y=cursor.second,gesture=interaction,pinch=pinchActive,
-            twoHandSpread=spread,handCount=hands.size.coerceAtMost(2),confidence=categoryScore,
-            landmarks=debug,buttonSignal=buttonSignal.name,buttonHeld=pinchButtonController.isHeld,
-            quickMenuOpened=menuOpened,quickMenuProgress=if(allowActions)quickMenuHoldDetector.progress(now)else 0f,
-            worldYaw=aim?.yaw,worldPitch=aim?.pitch,capturedAtMs=capturedAtMs,
-            handSide=activeHandSide,worldRay=ray,pokePressed=pokePressed
-        ))
+
+        val debugLandmarks = imageHands.take(2).map { hand ->
+            hand.map { point ->
+                val (x, y) = HandGestureLogic.mapToVisibleCropUnclamped(
+                    bitmap.width, bitmap.height, point.x, point.y, ARSettings.cropY(appContext)
+                )
+                HandPoint(x, y, point.z)
+            }
+        }
+        val interaction = when {
+            palmPinch -> "PALM_PINCH"
+            palmGrab && pinchButtonController.isHeld -> "PALM_GRAB"
+            pinchButtonController.isHeld -> "PINCH_DRAG"
+            palmGrab -> "PALM_GRAB"
+            pinchActive -> "PINCH"
+            pokePressed -> "POKE"
+            hands.size >= 2 -> "TWO_HAND"
+            else -> "RAY"
+        }
+        onInput(
+            HandInput(
+                x = cursor.first, y = cursor.second, gesture = interaction, pinch = pinchActive,
+                twoHandSpread = twoHandSpread, handCount = hands.size.coerceAtMost(2),
+                confidence = categoryScore, landmarks = debugLandmarks,
+                buttonSignal = buttonSignal.name, buttonHeld = pinchButtonController.isHeld,
+                quickMenuOpened = menuOpened,
+                quickMenuProgress = if (allowActions) quickMenuHoldDetector.progress(nowMs) else 0f,
+                worldYaw = worldAim?.yaw, worldPitch = worldAim?.pitch,
+                capturedAtMs = capturedAtMs, handSide = activeHandSide,
+                worldRay = worldRay, pokePressed = pokePressed
+            )
+        )
     }
 
     private fun publishNoHands() {
@@ -490,6 +559,8 @@ class HandGestureEngine(
         pinchCursorAnchor.reset()
         indexCursorFilter.reset()
         thumbCursorFilter.reset()
+        palmCursorFilter.reset()
+        pointerSelector.reset()
         activeHandSide=""
         handSmoothers.values.forEach{it.reset()}
         handSmoothers.clear()
