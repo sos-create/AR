@@ -71,6 +71,7 @@ class HandGestureEngine(
     private var processedFrameIndex = 0L
     private val pinchRatioFilter = PinchRatioFilter()
     private val pinchButtonController = PinchButtonController()
+    private val gestureConfidence = HandGestureConfidence()
     private val palmGrabLatch = StablePoseLatch(2, 2)
     private val quickMenuHoldDetector = QuickMenuHoldDetector(900L, 120L)
     private val pointerSelector = HandPointerSelector()
@@ -375,6 +376,7 @@ class HandGestureEngine(
             pinchCursorAnchor.reset()
             pinchRatioFilter.reset()
             palmGrabLatch.reset()
+            gestureConfidence.reset()
             palmPinchWasActive = false
             handSmoothers.clear()
             forceRelease = pinchButtonController.reset() == PinchButtonController.Signal.UP
@@ -408,20 +410,20 @@ class HandGestureEngine(
         val category = categories.getOrNull(sourceIndex)?.firstOrNull()
         val modelCategoryName = category?.categoryName().orEmpty()
         val modelCategoryScore = (category?.score() ?: 0f).coerceIn(0f, 1f)
+        val modelPrediction = modelCategoryName.takeIf { it.isNotBlank() && modelCategoryScore > 0f }
+            ?.let { GesturePrediction(it, modelCategoryScore) }
 
-        // Fuse MediaPipe's learned gesture result with the 3D joint-geometry classifier.
-        // World landmarks are camera-rotation independent, so the geometric vote stabilizes
-        // poses when the palm is rolled, edge-on, or tilted toward/away from the lens.
-        val geometricPose = HandPoseClassifier.classifyWithConfidence(pointerWorld, pointerHand)
-        val useGeometricPose = geometricPose != null && geometricPose.confidence >= 0.66f
-        val categoryName = if (useGeometricPose) geometricPose!!.name else modelCategoryName
-        val categoryScore = maxOf(
-            modelCategoryScore,
-            if (useGeometricPose) geometricPose!!.confidence else 0f
-        ).coerceIn(0f, 1f)
+        // MediaPipe is the learned visual model. The geometric vote adds orientation-invariant
+        // evidence from 3D world joints; the resolver handles disagreements and temporal voting
+        // prevents one noisy frame from changing the active hand pose.
+        val geometricPrediction = HandPoseClassifier.classifyWithConfidence(pointerWorld, pointerHand)
+        val resolvedPrediction = GesturePredictionResolver.choose(geometricPrediction, modelPrediction)
+        val stableGestureName = gestureConfidence.update(resolvedPrediction)
+        val categoryScore = (resolvedPrediction?.confidence ?: modelCategoryScore).coerceIn(0f, 1f)
 
-        // Either the learned model or the rotation-invariant 3D classifier can confirm a fist.
-        val palmGrabPose = categoryName == "Closed_Fist" && categoryScore >= 0.52f
+        // Either the trained model or the 3D classifier can confirm a fist; temporal voting
+        // rejects brief false positives caused by occluded fingers or a rotated wrist.
+        val palmGrabPose = stableGestureName == "Closed_Fist" && categoryScore >= 0.52f
         val palmGrab = if (allowActions) palmGrabLatch.update(palmGrabPose)
             else { palmGrabLatch.reset(); false }
 
@@ -535,6 +537,7 @@ class HandGestureEngine(
         handSmoothers.values.forEach{it.reset()}
         handSmoothers.clear()
         palmGrabLatch.reset()
+        gestureConfidence.reset()
         palmPinchWasActive=false
         quickMenuHoldDetector.reset()
         val signal=pinchButtonController.update(false,false,SystemClock.elapsedRealtime())
@@ -563,6 +566,7 @@ class HandGestureEngine(
         pinchButtonController.reset()
         pinchRatioFilter.reset()
         palmGrabLatch.reset()
+        gestureConfidence.reset()
         quickMenuHoldDetector.reset()
         handSmoothers.clear()
         palmPinchWasActive = false
