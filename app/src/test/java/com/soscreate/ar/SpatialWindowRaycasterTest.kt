@@ -59,6 +59,27 @@ class SpatialWindowRaycasterTest {
     }
 
     @Test
+    fun trackedRayIntersectsFixedRoomPlaneAtCorrectPoint() {
+        val point = SpatialWindowRaycaster.intersectWorldPlane(
+            WorldRay(0f, 0f, 0f, 0f, 0f, -1f),
+            0f, 0f, -2f, 0f, 0f
+        )!!
+        assertEquals(0f, point[0], 0.001f)
+        assertEquals(0f, point[1], 0.001f)
+        assertEquals(-2f, point[2], 0.001f)
+    }
+
+    @Test
+    fun trackedRayDoesNotIntersectPlaneBehindCamera() {
+        assertNull(
+            SpatialWindowRaycaster.intersectWorldPlane(
+                WorldRay(0f, 0f, 0f, 0f, 0f, 1f),
+                0f, 0f, -2f, 0f, 0f
+            )
+        )
+    }
+
+    @Test
     fun nearestOverlappingPanelReceivesRay() {
         val far = window(id = 1, distance = 4f)
         val near = window(id = 2, distance = 1.5f)
