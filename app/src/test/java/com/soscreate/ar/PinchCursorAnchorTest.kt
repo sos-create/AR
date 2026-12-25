@@ -5,30 +5,36 @@ import org.junit.Test
 
 class PinchCursorAnchorTest {
     @Test
-    fun clickReleaseKeepsLastThumbTipInsteadOfFallingBackToIndexTip() {
+    fun clickReleaseKeepsMidpointBetweenIndexAndThumbPads() {
         val anchor = PinchCursorAnchor()
         val index = 0.21f to 0.73f
         val thumb = 0.64f to 0.39f
+        val midpoint = 0.425f to 0.56f
 
         assertEquals(
-            thumb,
+            midpoint,
             anchor.resolve(index, thumb, true, PinchButtonController.Signal.NONE)
         )
         assertEquals(
-            thumb,
+            midpoint,
             anchor.resolve(index, null, false, PinchButtonController.Signal.CLICK)
         )
         assertEquals(index, anchor.resolve(index, null, false, PinchButtonController.Signal.NONE))
     }
 
     @Test
-    fun dragReleaseUsesTheLastThumbPosition() {
+    fun dragReleaseUsesTheLastContactMidpoint() {
         val anchor = PinchCursorAnchor()
+        val index = 0.32f to 0.54f
         val thumb = 0.52f to 0.44f
-        anchor.resolve(0.1f to 0.1f, thumb, true, PinchButtonController.Signal.DOWN)
+        val midpoint = 0.42f to 0.49f
+        assertEquals(
+            midpoint,
+            anchor.resolve(index, thumb, true, PinchButtonController.Signal.DOWN)
+        )
 
         assertEquals(
-            thumb,
+            midpoint,
             anchor.resolve(0.2f to 0.2f, null, false, PinchButtonController.Signal.UP)
         )
     }

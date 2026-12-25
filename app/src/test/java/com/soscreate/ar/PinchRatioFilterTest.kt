@@ -6,21 +6,23 @@ import org.junit.Test
 
 class PinchRatioFilterTest {
     @Test
-    fun contactNeedsTwoFramesUnlessFingertipsAreClearlyTouching() {
+    fun contactNeedsTwoFramesEvenWhenFingertipsAreClearlyTouching() {
         val filter = PinchRatioFilter()
         assertFalse(filter.update(0.27f))
         assertTrue(filter.update(0.27f))
     }
 
     @Test
-    fun clearContactEntersImmediately() {
+    fun clearContactNeedsTwoConsecutiveFrames() {
         val filter = PinchRatioFilter()
+        assertFalse(filter.update(0.10f))
         assertTrue(filter.update(0.10f))
     }
 
     @Test
     fun clearSeparationReleasesImmediately() {
         val filter = PinchRatioFilter()
+        assertFalse(filter.update(0.10f))
         assertTrue(filter.update(0.10f))
         assertFalse(filter.update(0.62f))
     }
@@ -28,19 +30,23 @@ class PinchRatioFilterTest {
     @Test
     fun normalSeparationNeedsTwoConsecutiveFramesAndAllowsNextTap() {
         val filter = PinchRatioFilter()
+        assertFalse(filter.update(0.10f))
         assertTrue(filter.update(0.10f))
         assertTrue(filter.update(0.42f))
         assertFalse(filter.update(0.42f))
+        assertFalse(filter.update(0.10f))
         assertTrue(filter.update(0.10f))
     }
 
     @Test
     fun draggingNeedsThreeFramesForSmallReleaseButClearGapStillReleasesImmediately() {
         val filter = PinchRatioFilter()
+        assertFalse(filter.update(0.10f, dragging = true))
         assertTrue(filter.update(0.10f, dragging = true))
         assertTrue(filter.update(0.45f, dragging = true))
         assertTrue(filter.update(0.45f, dragging = true))
         assertFalse(filter.update(0.45f, dragging = true))
+        assertFalse(filter.update(0.10f, dragging = true))
         assertTrue(filter.update(0.10f, dragging = true))
         assertFalse(filter.update(0.62f, dragging = true))
     }
@@ -48,6 +54,7 @@ class PinchRatioFilterTest {
     @Test
     fun missingFramesReleaseOnlyAfterShortGracePeriod() {
         val filter = PinchRatioFilter()
+        assertFalse(filter.update(0.10f, dragging = true))
         assertTrue(filter.update(0.10f, dragging = true))
         assertTrue(filter.update(null, dragging = true))
         assertTrue(filter.update(null, dragging = true))
@@ -58,10 +65,12 @@ class PinchRatioFilterTest {
     fun repeatedPinchReleaseCyclesDoNotLeaveContactLatched() {
         val filter = PinchRatioFilter()
         repeat(6) {
+            assertFalse(filter.update(0.12f))
             assertTrue(filter.update(0.12f))
             assertTrue(filter.update(0.38f))
             assertTrue(filter.update(0.42f))
             assertFalse(filter.update(0.42f))
+            assertFalse(filter.update(0.12f))
             assertTrue(filter.update(0.12f))
         }
     }
