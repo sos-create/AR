@@ -81,4 +81,45 @@ class HandControlLogicTest {
         assertEquals(0f, HandOwnerFingerprint.difference(first, second), 0.0001f)
         assertTrue(HandOwnerFingerprint.matches(first, second))
     }
+    @Test
+    fun repeatedDoubleTapSequencesRemainArmedAfterEachClick() {
+        val controller = PinchButtonController()
+
+        // First pair.
+        controller.update(true, true, 0L)
+        controller.update(false, true, 80L)
+        controller.update(true, true, 150L)
+        assertEquals(PinchButtonController.Signal.CLICK, controller.update(false, true, 230L))
+
+        // A new pair shortly after the first click must not be swallowed by a release guard.
+        controller.update(true, true, 300L)
+        controller.update(false, true, 380L)
+        controller.update(true, true, 450L)
+        assertEquals(PinchButtonController.Signal.CLICK, controller.update(false, true, 530L))
+    }
+
+    @Test
+    fun shortTapDoesNotStartHoldAndAContactMustStayContinuousForTheFullThreshold() {
+        val controller = PinchButtonController()
+        assertEquals(PinchButtonController.Signal.NONE, controller.update(true, true, 0L))
+        assertEquals(PinchButtonController.Signal.NONE, controller.update(true, true, 699L))
+        assertEquals(PinchButtonController.Signal.DOWN, controller.update(true, true, 700L))
+        assertEquals(PinchButtonController.Signal.UP, controller.update(false, true, 740L))
+    }
+
+    @Test
+    fun midpointAnchorUsesBothFingertipsAndFreezesClickLocation() {
+        val anchor = PinchCursorAnchor()
+        val index = 0.40f to 0.60f
+        val thumb = 0.60f to 0.40f
+        assertEquals(
+            0.50f to 0.50f,
+            anchor.resolve(index, thumb, pinchActive = true, signal = PinchButtonController.Signal.NONE)
+        )
+        assertEquals(
+            0.50f to 0.50f,
+            anchor.resolve(index, null, pinchActive = false, signal = PinchButtonController.Signal.CLICK)
+        )
+    }
+
 }

@@ -8,8 +8,8 @@ import kotlin.math.abs
  * the fingertip moves quickly, avoiding the heavy lag of a fixed moving average.
  */
 class HandCursorFilter(
-    private val minCutoffHz: Float = 2.8f,
-    private val beta: Float = 0.22f,
+    private val minCutoffHz: Float = 3.8f,
+    private val beta: Float = 0.30f,
     private val derivativeCutoffHz: Float = 1.5f
 ) {
     private var initialized = false

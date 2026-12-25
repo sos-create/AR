@@ -190,4 +190,40 @@ class HandGestureLogicTest {
         assertTrue(HandGestureLogic.describeGesture("Victory").contains("выход"))
         assertTrue(HandGestureLogic.describeGesture("ILoveYou").contains("без действия"))
     }
+    @Test
+    fun pinchNeedsTwoStrongFramesAndCanReleaseForTheNextTap() {
+        val filter = PinchRatioFilter()
+
+        // One isolated close frame is tracking noise, not a press.
+        assertFalse(filter.update(0.10f))
+        // Two consecutive close frames confirm the pinch.
+        assertTrue(filter.update(0.10f))
+        assertTrue(filter.update(0.18f))
+
+        // Clear separation releases immediately.
+        assertFalse(filter.update(0.56f))
+
+        // The next contact is detected as a fresh gesture, not a continuation.
+        assertFalse(filter.update(0.10f))
+        assertTrue(filter.update(0.10f))
+    }
+
+    @Test
+    fun pinchReleaseUsesTwoFramesForSmallSeparationAndDoesNotFlicker() {
+        val filter = PinchRatioFilter()
+        assertFalse(filter.update(0.10f))
+        assertTrue(filter.update(0.10f))
+        assertTrue(filter.update(0.42f))
+        assertFalse(filter.update(0.42f))
+    }
+
+    @Test
+    fun imageCursorFilterTracksQuickMovementWithoutLongMovingAverageLag() {
+        val filter = HandCursorFilter()
+        assertEquals(0.2f, filter.update(0.2f, 0.2f, 0L).first, 0.0001f)
+        val moved = filter.update(0.8f, 0.8f, 33L)
+        assertTrue(moved.first > 0.2f)
+        assertTrue(moved.second > 0.2f)
+    }
+
 }

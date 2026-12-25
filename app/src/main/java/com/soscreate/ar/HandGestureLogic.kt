@@ -135,27 +135,48 @@ class GestureStabilizer(
 
 
 /**
- * Hysteresis for index/thumb contact. The previous median-based release kept pinch active
- * while the fingertips had already separated, so subsequent taps were treated as holds.
- * Entry is conservative; a clear separation or two release frames always ends a tap.
+ * Hysteresis for index/thumb contact. Even a very strong one-frame overlap must
+ * be confirmed by the next frame; this prevents a tracking spike from starting a
+ * click/hold. Release is intentionally easier than the previous implementation,
+ * so repeated taps can be separated reliably.
  */
 class PinchRatioFilter(
     private val enterRatio: Float = 0.28f,
-    private val exitRatio: Float = 0.40f,
+    private val exitRatio: Float = 0.39f,
     private val strongContactRatio: Float = 0.14f,
-    private val clearReleaseRatio: Float = 0.58f
+    private val clearReleaseRatio: Float = 0.52f,
+    private val normalEnterFramesRequired: Int = 3,
+    private val strongEnterFramesRequired: Int = 2,
+    private val releaseFramesRequired: Int = 2,
+    private val draggingReleaseFramesRequired: Int = 3,
+    private val missingFramesRequired: Int = 2,
+    private val draggingMissingFramesRequired: Int = 3
 ) {
     private var active = false
     private var enterFrames = 0
     private var releaseFrames = 0
     private var missingFrames = 0
 
+    init {
+        require(enterRatio > 0f)
+        require(exitRatio > enterRatio)
+        require(strongContactRatio in 0f..enterRatio)
+        require(clearReleaseRatio > exitRatio)
+        require(normalEnterFramesRequired >= strongEnterFramesRequired)
+        require(strongEnterFramesRequired >= 2)
+        require(releaseFramesRequired >= 1)
+        require(draggingReleaseFramesRequired >= releaseFramesRequired)
+        require(missingFramesRequired >= 1)
+        require(draggingMissingFramesRequired >= missingFramesRequired)
+    }
+
     fun update(rawRatio: Float?, dragging: Boolean = false): Boolean {
         if (rawRatio == null || !rawRatio.isFinite() || rawRatio !in 0f..2f) {
             enterFrames = 0
             if (active) {
                 missingFrames++
-                if (missingFrames >= if (dragging) 3 else 2) release()
+                val required = if (dragging) draggingMissingFramesRequired else missingFramesRequired
+                if (missingFrames >= required) release()
             }
             return active
         }
@@ -163,14 +184,14 @@ class PinchRatioFilter(
         missingFrames = 0
         if (!active) {
             releaseFrames = 0
-            if (rawRatio <= strongContactRatio) {
-                active = true
-                enterFrames = 0
-                return true
-            }
             if (rawRatio <= enterRatio) {
                 enterFrames++
-                if (enterFrames >= 2) {
+                val required = if (rawRatio <= strongContactRatio) {
+                    strongEnterFramesRequired
+                } else {
+                    normalEnterFramesRequired
+                }
+                if (enterFrames >= required) {
                     active = true
                     enterFrames = 0
                 }
@@ -180,16 +201,16 @@ class PinchRatioFilter(
             return active
         }
 
-        // Large fingertip separation is definitive even during a drag.
+        // A clearly separated pair of fingertips ends the contact immediately.
         if (rawRatio >= clearReleaseRatio) {
             release()
             return false
         }
 
-        // Smaller separations need consecutive evidence to avoid one-frame tracking noise.
         if (rawRatio >= exitRatio) {
             releaseFrames++
-            if (releaseFrames >= if (dragging) 3 else 2) release()
+            val required = if (dragging) draggingReleaseFramesRequired else releaseFramesRequired
+            if (releaseFrames >= required) release()
         } else {
             releaseFrames = 0
         }

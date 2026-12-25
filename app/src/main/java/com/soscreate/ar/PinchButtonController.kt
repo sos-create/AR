@@ -1,27 +1,31 @@
 package com.soscreate.ar
 
 /**
- * Index-to-thumb interaction with explicit separation between taps:
- * - two short contacts inside doubleTapWindowMs emit exactly one CLICK;
+ * Converts a debounced index-to-thumb contact into deliberate actions:
+ * - two short contacts with a release between them emit one CLICK;
  * - one uninterrupted contact held for holdThresholdMs emits DOWN, then UP on release;
- * - after a click or drag, a neutral release guard prevents a noisy contact tail
- *   from being interpreted as the next gesture.
+ * - after a click the controller is immediately ready for a new tap sequence.
+ *
+ * Contact noise is filtered by PinchRatioFilter before it reaches this state machine.
  */
 class PinchButtonController(
     private val holdThresholdMs: Long = 700L,
-    private val doubleTapWindowMs: Long = 500L,
-    private val minimumTapDurationMs: Long = 30L,
-    private val releaseGuardMs: Long = 100L
+    private val doubleTapWindowMs: Long = 520L,
+    private val minimumTapDurationMs: Long = 25L
 ) {
     enum class Signal { NONE, CLICK, DOWN, UP }
+
     private enum class Stage {
-        IDLE, FIRST_CONTACT, WAIT_SECOND, SECOND_CONTACT, HELD, RELEASE_GUARD
+        IDLE,
+        FIRST_CONTACT,
+        WAIT_SECOND,
+        SECOND_CONTACT,
+        HELD
     }
 
     private var stage = Stage.IDLE
     private var contactStartedAt = 0L
     private var firstTapReleasedAt = 0L
-    private var guardStartedAt = 0L
 
     val isHeld: Boolean
         get() = stage == Stage.HELD
@@ -33,6 +37,8 @@ class PinchButtonController(
             return if (wasHeld) Signal.UP else Signal.NONE
         }
 
+        // Expire an unfinished first tap before processing the current frame. If a
+        // new contact is already present, it becomes the first contact of a new pair.
         if (stage == Stage.WAIT_SECOND &&
             nowMs - firstTapReleasedAt > doubleTapWindowMs
         ) {
@@ -52,7 +58,7 @@ class PinchButtonController(
                         return Signal.DOWN
                     }
                 } else {
-                    val duration = nowMs - contactStartedAt
+                    val duration = (nowMs - contactStartedAt).coerceAtLeast(0L)
                     if (duration >= minimumTapDurationMs) {
                         stage = Stage.WAIT_SECOND
                         firstTapReleasedAt = nowMs
@@ -73,27 +79,19 @@ class PinchButtonController(
                         return Signal.DOWN
                     }
                 } else {
-                    val duration = nowMs - contactStartedAt
-                    stage = Stage.RELEASE_GUARD
-                    guardStartedAt = nowMs
+                    val duration = (nowMs - contactStartedAt).coerceAtLeast(0L)
+                    stage = Stage.IDLE
+                    contactStartedAt = 0L
                     firstTapReleasedAt = 0L
                     return if (duration >= minimumTapDurationMs) Signal.CLICK else Signal.NONE
                 }
             }
 
             Stage.HELD -> if (!contact) {
-                stage = Stage.RELEASE_GUARD
-                guardStartedAt = nowMs
+                stage = Stage.IDLE
+                contactStartedAt = 0L
+                firstTapReleasedAt = 0L
                 return Signal.UP
-            }
-
-            Stage.RELEASE_GUARD -> {
-                // Ignore contact flicker until the fingers stay separated long enough.
-                if (!contact && nowMs - guardStartedAt >= releaseGuardMs) {
-                    stage = Stage.IDLE
-                    guardStartedAt = 0L
-                    contactStartedAt = 0L
-                }
             }
         }
         return Signal.NONE
@@ -109,7 +107,6 @@ class PinchButtonController(
         stage = Stage.IDLE
         contactStartedAt = 0L
         firstTapReleasedAt = 0L
-        guardStartedAt = 0L
         return if (wasHeld) Signal.UP else Signal.NONE
     }
 }
