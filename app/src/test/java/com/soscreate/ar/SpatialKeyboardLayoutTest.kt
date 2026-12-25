@@ -64,6 +64,44 @@ class SpatialKeyboardLayoutTest {
     }
 
     @Test
+    fun roomAnchoredKeyboardIsPlacedBelowItsParentInTheSamePlane() {
+        val parent = VrSpatialWindow(
+            displayId = 7,
+            packageName = "example.app",
+            title = "Parent",
+            bitmap = null,
+            anchorYaw = 0f,
+            anchorPitch = 0f,
+            worldAnchored = true,
+            anchorX = 1f,
+            anchorY = 2f,
+            anchorZ = -3f
+        )
+        val keyboard = SpatialKeyboardAnchor.below(parent, 0.7f)!!
+        assertEquals(1f, keyboard[0], 0.001f)
+        assertEquals(1.3f, keyboard[1], 0.001f)
+        assertEquals(-3f, keyboard[2], 0.001f)
+    }
+
+    @Test
+    fun headLockedParentDoesNotCreateRoomAnchoredKeyboard() {
+        val parent = VrSpatialWindow(
+            displayId = 8,
+            packageName = "example.app",
+            title = "Parent",
+            bitmap = null,
+            anchorYaw = 0f,
+            anchorPitch = 0f,
+            headLocked = true,
+            worldAnchored = true,
+            anchorX = 0f,
+            anchorY = 0f,
+            anchorZ = -2f
+        )
+        assertNull(SpatialKeyboardAnchor.below(parent))
+    }
+
+    @Test
     fun pointOutsideKeyboardDoesNotHit() {
         val keys = SpatialKeyboardLayout.keys("en", symbols = false, shifted = false)
         assertNull(SpatialKeyboardLayout.hit(keys, 0.5f, 0.99f))
