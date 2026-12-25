@@ -16,6 +16,11 @@ object HandPoseClassifier {
         imagePoints: List<HandPoint> = worldPoints
     ): String? = classifyWithConfidence(worldPoints, imagePoints)?.name
 
+    fun indexExtensionScore(worldPoints: List<HandPoint>): Float? {
+        if (worldPoints.size < 21) return null
+        return fingerExtension(worldPoints, 5, 6, 7, 8)?.coerceIn(0f, 1f)
+    }
+
     fun classifyWithConfidence(
         worldPoints: List<HandPoint>,
         imagePoints: List<HandPoint> = worldPoints

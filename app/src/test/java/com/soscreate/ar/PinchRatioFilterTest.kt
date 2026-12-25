@@ -6,60 +6,44 @@ import org.junit.Test
 
 class PinchRatioFilterTest {
     @Test
-    fun weakContactNeedsThreeFramesWhileClearContactNeedsTwo() {
+    fun weakContactNeedsThreeFramesButFirmContactNeedsTwo() {
         val filter = PinchRatioFilter()
-        assertFalse(filter.update(0.27f))
-        assertFalse(filter.update(0.27f))
-        assertTrue(filter.update(0.27f))
+        assertFalse(filter.update(0.24f))
+        assertFalse(filter.update(0.24f))
+        assertTrue(filter.update(0.24f))
     }
 
     @Test
-    fun clearContactNeedsTwoConsecutiveFrames() {
+    fun firmContactNeedsTwoConsecutiveFrames() {
         val filter = PinchRatioFilter()
-        assertFalse(filter.update(0.10f))
-        assertTrue(filter.update(0.10f))
-    }
-
-    @Test
-    fun clearSeparationReleasesImmediately() {
-        val filter = PinchRatioFilter()
-        assertFalse(filter.update(0.10f))
-        assertTrue(filter.update(0.10f))
-        assertFalse(filter.update(0.62f))
-    }
-
-    @Test
-    fun normalSeparationNeedsTwoConsecutiveFramesAndAllowsNextTap() {
-        val filter = PinchRatioFilter()
-        assertFalse(filter.update(0.10f))
-        assertTrue(filter.update(0.10f))
-        assertTrue(filter.update(0.42f))
-        assertFalse(filter.update(0.42f))
         assertFalse(filter.update(0.10f))
         assertTrue(filter.update(0.10f))
     }
 
     @Test
-    fun draggingNeedsThreeFramesForSmallReleaseButClearGapStillReleasesImmediately() {
+    fun anyClearFingerSeparationReleasesImmediately() {
+        val filter = PinchRatioFilter()
+        assertFalse(filter.update(0.10f))
+        assertTrue(filter.update(0.10f))
+        assertFalse(filter.update(0.32f))
+        assertFalse(filter.isActive())
+    }
+
+    @Test
+    fun smallSeparationDuringDragAlsoReleasesImmediately() {
         val filter = PinchRatioFilter()
         assertFalse(filter.update(0.10f, dragging = true))
         assertTrue(filter.update(0.10f, dragging = true))
-        assertTrue(filter.update(0.45f, dragging = true))
-        assertTrue(filter.update(0.45f, dragging = true))
-        assertFalse(filter.update(0.45f, dragging = true))
-        assertFalse(filter.update(0.10f, dragging = true))
-        assertTrue(filter.update(0.10f, dragging = true))
-        assertFalse(filter.update(0.62f, dragging = true))
+        assertFalse(filter.update(0.31f, dragging = true))
     }
 
     @Test
-    fun missingFramesReleaseOnlyAfterShortGracePeriod() {
+    fun missingLandmarkFrameImmediatelyReleasesThePinch() {
         val filter = PinchRatioFilter()
-        assertFalse(filter.update(0.10f, dragging = true))
-        assertTrue(filter.update(0.10f, dragging = true))
-        assertTrue(filter.update(null, dragging = true))
-        assertTrue(filter.update(null, dragging = true))
+        assertFalse(filter.update(0.10f))
+        assertTrue(filter.update(0.10f))
         assertFalse(filter.update(null, dragging = true))
+        assertFalse(filter.isActive())
     }
 
     @Test
@@ -68,12 +52,16 @@ class PinchRatioFilterTest {
         repeat(6) {
             assertFalse(filter.update(0.12f))
             assertTrue(filter.update(0.12f))
-            assertTrue(filter.update(0.38f))
-            assertTrue(filter.update(0.42f))
-            assertFalse(filter.update(0.42f))
+            assertFalse(filter.update(0.33f))
         }
-        // A fresh pair of frames can always start the next contact after release.
         assertFalse(filter.update(0.12f))
         assertTrue(filter.update(0.12f))
+    }
+
+    @Test
+    fun weakOrAlmostReleasedContactCannotStartThePress() {
+        val filter = PinchRatioFilter()
+        repeat(4) { assertFalse(filter.update(0.30f)) }
+        assertFalse(filter.isActive())
     }
 }

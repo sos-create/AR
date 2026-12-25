@@ -209,12 +209,12 @@ class HandGestureLogicTest {
     }
 
     @Test
-    fun pinchReleaseUsesTwoFramesForSmallSeparationAndDoesNotFlicker() {
+    fun pinchReleaseStopsOnTheFirstFrameTheFingersSeparate() {
         val filter = PinchRatioFilter()
         assertFalse(filter.update(0.10f))
         assertTrue(filter.update(0.10f))
-        assertTrue(filter.update(0.42f))
-        assertFalse(filter.update(0.42f))
+        assertFalse(filter.update(0.32f))
+        assertFalse(filter.isActive())
     }
 
     @Test
@@ -224,6 +224,14 @@ class HandGestureLogicTest {
         val moved = filter.update(0.8f, 0.8f, 33L)
         assertTrue(moved.first > 0.2f)
         assertTrue(moved.second > 0.2f)
+    }
+
+    @Test
+    fun middleAndRingFingerContactCanProduceAClickWithoutAPinch() {
+        val controller = ContactClickController()
+        assertFalse(controller.update(contactPose = true))
+        assertTrue(controller.update(contactPose = true))
+        repeat(5) { assertFalse(controller.update(contactPose = true)) }
     }
 
 }

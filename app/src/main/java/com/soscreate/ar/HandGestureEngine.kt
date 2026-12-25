@@ -46,7 +46,7 @@ class HandGestureEngine(
 ) {
     companion object {
         private const val MIN_MODEL_BYTES = 1_000_000L
-        private const val OWNER_MATCH_THRESHOLD = 0.20f
+        private const val OWNER_MATCH_THRESHOLD = 0.12f
         private const val CALIBRATION_MIN_SAMPLES = 12
         private const val CALIBRATION_MIN_FRAMES = 32
         private const val CALIBRATION_MAX_FRAMES = 78
@@ -66,7 +66,12 @@ class HandGestureEngine(
     private val thumbCursorFilter = HandCursorFilter()
     private var activeHandSide = ""
     private var lastMediaPipeTimestampMs = 0L
-    private val gestureConfidenceFilter = HandGestureConfidence()
+    private val gestureConfidenceFilter = HandGestureConfidence(
+        capacity = 5,
+        minSwitchWeight = 1.25f,
+        strongThreshold = 0.82f,
+        emptyFramesToRelease = 2
+    )
     private val pinchRatioFilter = PinchRatioFilter()
     private val pinchButtonController = PinchButtonController()
     private val contactClickController = ContactClickController()
@@ -76,6 +81,8 @@ class HandGestureEngine(
     private var calibrationActive = ARSettings.isOwnerHandCalibrationRequested(appContext)
     private var calibrationFrames = 0
     private var lastCalibrationStatus = 0L
+    private var lastOwnerStatusAt = 0L
+    private val calibrationWristBySide = mutableMapOf<String, Pair<Float, Float>>()
     private val calibrationSamples = mutableMapOf<String, MutableList<FloatArray>>()
 
     init {
@@ -105,9 +112,9 @@ class HandGestureEngine(
                 )
                 .setRunningMode(RunningMode.VIDEO)
                 .setNumHands(2)
-                .setMinHandDetectionConfidence(0.34f)
-                .setMinHandPresenceConfidence(0.36f)
-                .setMinTrackingConfidence(0.40f)
+                .setMinHandDetectionConfidence(0.50f)
+                .setMinHandPresenceConfidence(0.50f)
+                .setMinTrackingConfidence(0.48f)
                 .build()
 
             val created = GestureRecognizer.createFromOptions(appContext, options)
@@ -140,7 +147,6 @@ class HandGestureEngine(
     fun process(bitmap: Bitmap, capturedAtMs: Long) {
         val current = recognizer
         if (current == null || closed || bitmap.isRecycled) return
-
         val frameTimestamp = if (capturedAtMs > lastMediaPipeTimestampMs) capturedAtMs else lastMediaPipeTimestampMs + 1L
         lastMediaPipeTimestampMs = frameTimestamp
         var mpImage: com.google.mediapipe.framework.image.MPImage? = null
@@ -151,42 +157,57 @@ class HandGestureEngine(
             val rawCategories = result.gestures()
             val handedness = result.handedness()
             val worldHands = result.worldLandmarks()
-
-            if (calibrationActive) {
-                collectOwnerCalibration(rawHands, handedness, worldHands)
-            }
-
+            if (calibrationActive) collectOwnerCalibration(rawHands, handedness, worldHands)
             if (rawHands.isEmpty()) {
                 publishNoHands()
                 return
             }
-
-            // An owner profile is an optional preference, never a hidden prerequisite for input.
-            // If it is absent or temporarily fails to match due to a changed hand pose, use the
-            // tracked hands instead of silently disabling every gesture on a fresh install.
-            val matchingOwnerIndices = if (ARSettings.hasOwnerHandProfiles(appContext)) {
-                rawHands.indices.filter { index ->
-                    val side = handedness.getOrNull(index)?.firstOrNull()?.categoryName().orEmpty()
-                    val reference = ARSettings.ownerHandProfile(appContext, side)
-                    val candidate = worldHands.getOrNull(index)?.let { points ->
-                        HandOwnerFingerprint.create(
-                            points.map { point ->
-                                HandVectorPoint(point.x(), point.y(), point.z())
-                            }
-                        )
-                    }
-                    reference != null && candidate != null &&
-                        HandOwnerFingerprint.matches(
-                            reference,
-                            candidate,
-                            OWNER_MATCH_THRESHOLD
-                        )
-                }
-            } else {
-                emptyList()
+            // Gestures are disabled while a new owner profile is being collected.
+            if (calibrationActive) {
+                publishNoHands()
+                return
             }
-            val actionIndices = matchingOwnerIndices.ifEmpty { rawHands.indices.toList() }
-
+            val ownerProfiles = mapOf(
+                "Left" to ARSettings.ownerHandProfile(appContext, "Left"),
+                "Right" to ARSettings.ownerHandProfile(appContext, "Right")
+            )
+            if (ownerProfiles.values.none { it != null }) {
+                publishNoHands()
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastOwnerStatusAt >= 2_500L) {
+                    lastOwnerStatusAt = now
+                    onStatus("Сначала открой настройки и нажми «Калибровать мои руки». До калибровки жесты отключены, чужие руки не принимаются.")
+                }
+                return
+            }
+            val labels = rawHands.indices.map { index ->
+                handedness.getOrNull(index)?.firstOrNull()
+                    ?.takeIf { it.score() >= 0.55f }
+                    ?.categoryName()
+                    .orEmpty()
+            }
+            val fingerprints = rawHands.indices.map { index ->
+                worldHands.getOrNull(index)?.let { points ->
+                    HandOwnerFingerprint.create(
+                        points.map { point -> HandVectorPoint(point.x(), point.y(), point.z()) }
+                    )
+                }
+            }
+            val actionIndices = OwnerHandSelection.matchingIndices(
+                handednessLabels = labels,
+                candidateFingerprints = fingerprints,
+                ownerProfiles = ownerProfiles,
+                maximumDifference = OWNER_MATCH_THRESHOLD
+            )
+            if (actionIndices.isEmpty()) {
+                publishNoHands()
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastOwnerStatusAt >= 2_500L) {
+                    lastOwnerStatusAt = now
+                    onStatus("В кадре нет руки, совпадающей с профилем владельца. Управление остановлено; при необходимости повтори калибровку.")
+                }
+                return
+            }
             publishHands(
                 bitmap = bitmap,
                 allHands = rawHands,
@@ -212,30 +233,46 @@ class HandGestureEngine(
         worldHands: List<List<com.google.mediapipe.tasks.components.containers.Landmark>>
     ) {
         calibrationFrames++
-        hands.indices.forEach { index ->
-            val side = handedness.getOrNull(index)?.firstOrNull()?.categoryName().orEmpty()
-            if (side != "Left" && side != "Right") return@forEach
-            val points = worldHands.getOrNull(index) ?: return@forEach
+        listOf("Left", "Right").forEach { side ->
+            val candidates = hands.indices.filter { index ->
+                val category = handedness.getOrNull(index)?.firstOrNull()
+                category != null && category.score() >= 0.55f && category.categoryName() == side
+            }
+            if (candidates.isEmpty()) return@forEach
+            val previousWrist = calibrationWristBySide[side]
+            val selectedIndex = if (previousWrist == null) {
+                candidates.first()
+            } else {
+                candidates.minByOrNull { index ->
+                    val wrist = hands[index].firstOrNull()
+                    if (wrist == null) Float.POSITIVE_INFINITY else {
+                        kotlin.math.hypot(wrist.x() - previousWrist.first, wrist.y() - previousWrist.second)
+                    }
+                }?.takeIf { index ->
+                    val wrist = hands[index].firstOrNull() ?: return@takeIf false
+                    kotlin.math.hypot(wrist.x() - previousWrist.first, wrist.y() - previousWrist.second) <= 0.28f
+                } ?: return@forEach
+            }
+            val wrist = hands[selectedIndex].firstOrNull() ?: return@forEach
+            calibrationWristBySide[side] = wrist.x() to wrist.y()
+            val points = worldHands.getOrNull(selectedIndex) ?: return@forEach
             val fingerprint = HandOwnerFingerprint.create(
                 points.map { HandVectorPoint(it.x(), it.y(), it.z()) }
             ) ?: return@forEach
             calibrationSamples.getOrPut(side) { mutableListOf() }.add(fingerprint)
         }
-
         val leftCount = calibrationSamples["Left"]?.size ?: 0
         val rightCount = calibrationSamples["Right"]?.size ?: 0
         val now = SystemClock.elapsedRealtime()
         if (now - lastCalibrationStatus >= 650L) {
             lastCalibrationStatus = now
-            onStatus("Калибровка владельца: левая $leftCount · правая $rightCount")
+            onStatus("Калибровка только твоих рук: левая $leftCount · правая $rightCount. Убери остальные руки из кадра.")
         }
-
         val bothReady = leftCount >= CALIBRATION_MIN_SAMPLES &&
             rightCount >= CALIBRATION_MIN_SAMPLES &&
             calibrationFrames >= CALIBRATION_MIN_FRAMES
         val partialReady = calibrationFrames >= CALIBRATION_MAX_FRAMES &&
             (leftCount >= CALIBRATION_MIN_SAMPLES || rightCount >= CALIBRATION_MIN_SAMPLES)
-
         if (bothReady || partialReady) {
             var saved = 0
             listOf("Left", "Right").forEach { side ->
@@ -249,15 +286,14 @@ class HandGestureEngine(
             if (saved > 0) {
                 ARSettings.finishOwnerHandCalibration(appContext)
                 calibrationActive = false
-                onStatus(
-                    if (saved == 2) "Профили обеих рук сохранены · управление активно"
-                    else "Профиль руки сохранён · управление активно"
-                )
+                onStatus(if (saved == 2) "Профили твоих рук сохранены · управление активно" else "Профиль руки сохранён · управление активно")
                 calibrationSamples.clear()
+                calibrationWristBySide.clear()
             }
         } else if (calibrationFrames >= CALIBRATION_MAX_FRAMES && leftCount == 0 && rightCount == 0) {
             calibrationFrames = 0
-            onStatus("Руки не распознаны · покажи ладони целиком и держи их в кадре")
+            calibrationWristBySide.clear()
+            onStatus("Руки не распознаны · покажи только свои ладони целиком и держи их в кадре")
         }
     }
 
@@ -279,46 +315,33 @@ class HandGestureEngine(
 
         // Detect the anatomical left hand independently from the pointer-hand selection.
         // This lets the right hand keep steering the cursor while the left fist scrolls.
-        val leftFistScrollDelta = if (allowActions) {
-            val leftHandIndex = allHands.indices.firstOrNull { index ->
-                val label = handedness.getOrNull(index)?.firstOrNull()?.categoryName().orEmpty()
-                QuickMenuGesture.isAnatomicalLeftHand(label, unmirroredBackCamera = true)
+        val leftLocalIndex = hands.indices.firstOrNull { localIndex ->
+            val label = handedness.getOrNull(originalIndices[localIndex])?.firstOrNull()?.categoryName().orEmpty()
+            QuickMenuGesture.isAnatomicalLeftHand(label, unmirroredBackCamera = true)
+        }
+        val leftFistScrollDelta = if (allowActions && leftLocalIndex != null) {
+            val originalIndex = originalIndices[leftLocalIndex]
+            val leftImagePoints = hands[leftLocalIndex].map { point -> HandPoint(point.x(), point.y(), point.z()) }
+            val leftWorldPoints = worldHands.getOrNull(originalIndex)?.map { point -> HandPoint(point.x(), point.y(), point.z()) }.orEmpty()
+            val leftPrediction = HandPoseClassifier.classifyWithConfidence(leftWorldPoints, leftImagePoints)
+                ?: HandPoseClassifier.classifyWithConfidence(leftImagePoints, leftImagePoints)
+            val modelGesture = categories.getOrNull(originalIndex)?.firstOrNull()
+            val modelName = modelGesture?.categoryName().orEmpty()
+            val modelScore = modelGesture?.score() ?: 0f
+            val fistClosed = when (leftPrediction?.name) {
+                "Closed_Fist" -> leftPrediction.confidence >= 0.50f
+                "Open_Palm" -> false
+                else -> modelName == "Closed_Fist" && modelScore >= 0.60f
             }
-            if (leftHandIndex == null) {
-                leftFistScrollController.update(fistClosed = false, palmY = Float.NaN)
-            } else {
-                val leftImagePoints = allHands[leftHandIndex].map { point ->
-                    HandPoint(point.x(), point.y(), point.z())
-                }
-                val leftWorldPoints = worldHands.getOrNull(leftHandIndex)?.map { point ->
-                    HandPoint(point.x(), point.y(), point.z())
-                }.orEmpty()
-                val leftPrediction = HandPoseClassifier.classifyWithConfidence(
-                    leftWorldPoints, leftImagePoints
-                ) ?: HandPoseClassifier.classifyWithConfidence(leftImagePoints, leftImagePoints)
-                val modelGesture = categories.getOrNull(leftHandIndex)?.firstOrNull()
-                val modelName = modelGesture?.categoryName().orEmpty()
-                val modelScore = modelGesture?.score() ?: 0f
-                val fistClosed = when (leftPrediction?.name) {
-                    "Closed_Fist" -> leftPrediction.confidence >= 0.50f
-                    "Open_Palm" -> false
-                    else -> modelName == "Closed_Fist" && modelScore >= 0.60f
-                }
-                // Follow the centre of the palm rather than one wrist landmark. This
-                // remains steadier when the wrist bends or the clenched hand rolls.
-                val palmIndices = intArrayOf(0, 5, 9, 13, 17)
-                val palmY = if (palmIndices.all { it < leftImagePoints.size }) {
-                    val centerX = palmIndices.map { leftImagePoints[it].x }.average().toFloat()
-                    val centerY = palmIndices.map { leftImagePoints[it].y }.average().toFloat()
-                    mapToVisibleCrop(bitmap, centerX, centerY).second
-                } else {
-                    Float.NaN
-                }
-                leftFistScrollController.update(fistClosed, palmY)
-            }
+            val palmIndices = intArrayOf(0, 5, 9, 13, 17)
+            val palmY = if (palmIndices.all { it < leftImagePoints.size }) {
+                val centerX = palmIndices.map { leftImagePoints[it].x }.average().toFloat()
+                val centerY = palmIndices.map { leftImagePoints[it].y }.average().toFloat()
+                mapToVisibleCrop(bitmap, centerX, centerY).second
+            } else Float.NaN
+            leftFistScrollController.update(fistClosed, palmY)
         } else {
-            leftFistScrollController.reset()
-            0f
+            leftFistScrollController.update(fistClosed = false, palmY = Float.NaN)
         }
 
         // Use the anatomical right hand as the pointer whenever it is visible.
@@ -371,12 +394,18 @@ class HandGestureEngine(
         // fall back to image landmarks if this frame's world palm geometry is degenerate.
         val pinchDistanceRatio = HandGestureLogic.pinchRatio(pointerWorldHand)
             ?: HandGestureLogic.pinchRatio(imageHandPoints)
+        val indexExtensionScore = HandPoseClassifier.indexExtensionScore(pointerWorldHand)
+            ?: HandPoseClassifier.indexExtensionScore(imageHandPoints)
+        val indexOpened = indexExtensionScore == null || indexExtensionScore >= 0.86f
 
-        pinchActive = if (allowActions) {
-            pinchRatioFilter.update(pinchDistanceRatio, pinchButtonController.isHeld)
+        pinchActive = if (allowActions && !indexOpened) {
+            pinchRatioFilter.update(pinchDistanceRatio)
         } else {
             pinchRatioFilter.reset()
         }
+        val firmHoldContact = !indexOpened && indexExtensionScore != null &&
+            indexExtensionScore < 0.86f && pinchDistanceRatio != null &&
+            pinchDistanceRatio <= 0.20f
 
         val cursorTimeMs = capturedAtMs.takeIf { it > 0L } ?: SystemClock.elapsedRealtime()
         val indexTip = pointerHand.getOrNull(8)
@@ -404,7 +433,8 @@ class HandGestureEngine(
             pinchButtonController.update(
                 contact = pinchActive,
                 handPresent = true,
-                nowMs = SystemClock.elapsedRealtime()
+                nowMs = SystemClock.elapsedRealtime(),
+                allowHold = firmHoldContact
             )
         } else {
             pinchCursorAnchor.reset()
@@ -443,10 +473,26 @@ class HandGestureEngine(
         val gestureConfidence = prediction?.confidence ?: 0f
         // Index-to-thumb pinch controls clicks and holds. The double-tap controller emits
         // CLICK after the second release; a single sustained contact emits DOWN/UP.
-        val buttonSignal = pinchButtonSignal
+        val middleRingClick = if (allowActions) {
+            contactClickController.update(
+                contactPose = prediction?.name == "Middle_Ring_Click",
+                handPresent = true
+            )
+        } else {
+            contactClickController.reset()
+            false
+        }
+        val buttonSignal = when {
+            forceButtonRelease -> PinchButtonController.Signal.UP
+            pinchButtonSignal == PinchButtonController.Signal.UP -> PinchButtonController.Signal.UP
+            pinchButtonSignal == PinchButtonController.Signal.DOWN -> PinchButtonController.Signal.DOWN
+            middleRingClick -> {
+                pinchCursorAnchor.reset()
+                PinchButtonController.Signal.CLICK
+            }
+            else -> pinchButtonSignal
+        }
 
-        // PinchCursorAnchor freezes the thumb-tip contact point on CLICK/DOWN/UP,
-        // so the click lands exactly where the two fingertips meet.
         val cursor = pinchCursorAnchor.resolve(
             indexCursor = indexCursor,
             thumbCursor = thumbCursor,
@@ -474,9 +520,9 @@ class HandGestureEngine(
 
         // Both detected hands participate in two-hand scaling even when the owner profile
         // selects only one hand as the pointer. The profile must not disable the second hand.
-        val twoHandSpread = if (allHands.size >= 2 && allowActions) {
-            val wristA = allHands[0].firstOrNull()
-            val wristB = allHands[1].firstOrNull()
+        val twoHandSpread = if (hands.size >= 2 && allowActions) {
+            val wristA = hands[0].firstOrNull()
+            val wristB = hands[1].firstOrNull()
             if (wristA != null && wristB != null) {
                 val dx = (wristA.x() - wristB.x()) * bitmap.width
                 val dy = (wristA.y() - wristB.y()) * bitmap.height
@@ -535,7 +581,7 @@ class HandGestureEngine(
                 gesture = gesture,
                 pinch = pinchActive,
                 twoHandSpread = twoHandSpread,
-                handCount = allHands.size.coerceAtMost(2),
+                handCount = hands.size.coerceAtMost(2),
                 confidence = gestureConfidence,
                 landmarks = debugLandmarks,
                 buttonSignal = buttonSignal.name,

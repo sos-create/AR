@@ -37,7 +37,7 @@ class CameraFeed(
     private val analyzerExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val inferenceExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val inferenceBusy = AtomicBoolean(false)
-    private val inferenceFrameGate = InferenceFrameGate(skipEvery = 3)
+    private val inferenceFrameGate = InferenceFrameGate(skipEvery = 1)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val gestureEngine = HandGestureEngine(appContext, onHandInput, onGestureStatus, headPoseAt)
 
@@ -195,10 +195,9 @@ class CameraFeed(
     }
 
     private fun submitInference(displayBitmap: Bitmap, capturedAtMs: Long) {
-        // Keep the stereo camera feed at 30 FPS, but run the heavier hand model at
-        // approximately 20 FPS on a smaller image. Apply the frame gate BEFORE acquiring
-        // the busy flag: returning while holding that flag permanently disabled inference
-        // every third frame cycle on the previous implementation.
+        // Try every camera frame. Only one inference may run at a time; frames arriving
+        // during inference are discarded instead of queued, so gesture input never trails
+        // behind the user's current hand position.
         if (closed || !inferenceFrameGate.shouldInfer()) return
         if (!inferenceBusy.compareAndSet(false, true)) return
         val inferenceBitmap = HandInferenceFrame.copyForModel(displayBitmap)

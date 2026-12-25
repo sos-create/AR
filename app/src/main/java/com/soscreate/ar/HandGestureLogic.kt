@@ -135,99 +135,60 @@ class GestureStabilizer(
 
 
 /**
- * Hysteresis for index/thumb contact. Even a very strong one-frame overlap must
- * be confirmed by the next frame; this prevents a tracking spike from starting a
- * click/hold. Release is intentionally easier than the previous implementation,
- * so repeated taps can be separated reliably.
+ * Entry debounce prevents a noisy landmark frame from starting a press.
+ * Exit is immediate: the first frame that shows separated fingertips ends the action.
+ * A missing or invalid fingertip measurement also releases instead of leaving a drag stuck.
  */
 class PinchRatioFilter(
-    private val enterRatio: Float = 0.28f,
-    private val exitRatio: Float = 0.39f,
-    private val strongContactRatio: Float = 0.14f,
-    private val clearReleaseRatio: Float = 0.52f,
+    private val enterRatio: Float = 0.25f,
+    private val exitRatio: Float = 0.31f,
+    private val strongContactRatio: Float = 0.16f,
     private val normalEnterFramesRequired: Int = 3,
-    private val strongEnterFramesRequired: Int = 2,
-    private val releaseFramesRequired: Int = 2,
-    private val draggingReleaseFramesRequired: Int = 3,
-    private val missingFramesRequired: Int = 2,
-    private val draggingMissingFramesRequired: Int = 3
+    private val strongEnterFramesRequired: Int = 2
 ) {
     private var active = false
     private var enterFrames = 0
-    private var releaseFrames = 0
-    private var missingFrames = 0
 
     init {
         require(enterRatio > 0f)
         require(exitRatio > enterRatio)
         require(strongContactRatio in 0f..enterRatio)
-        require(clearReleaseRatio > exitRatio)
         require(normalEnterFramesRequired >= strongEnterFramesRequired)
         require(strongEnterFramesRequired >= 2)
-        require(releaseFramesRequired >= 1)
-        require(draggingReleaseFramesRequired >= releaseFramesRequired)
-        require(missingFramesRequired >= 1)
-        require(draggingMissingFramesRequired >= missingFramesRequired)
     }
 
+    @Suppress("UNUSED_PARAMETER")
     fun update(rawRatio: Float?, dragging: Boolean = false): Boolean {
         if (rawRatio == null || !rawRatio.isFinite() || rawRatio !in 0f..2f) {
-            enterFrames = 0
-            if (active) {
-                missingFrames++
-                val required = if (dragging) draggingMissingFramesRequired else missingFramesRequired
-                if (missingFrames >= required) release()
-            }
-            return active
+            reset()
+            return false
         }
-
-        missingFrames = 0
         if (!active) {
-            releaseFrames = 0
             if (rawRatio <= enterRatio) {
                 enterFrames++
-                val required = if (rawRatio <= strongContactRatio) {
-                    strongEnterFramesRequired
-                } else {
-                    normalEnterFramesRequired
-                }
+                val required = if (rawRatio <= strongContactRatio) strongEnterFramesRequired
+                    else normalEnterFramesRequired
                 if (enterFrames >= required) {
                     active = true
                     enterFrames = 0
                 }
-            } else {
-                enterFrames = 0
-            }
+            } else enterFrames = 0
             return active
         }
-
-        // A clearly separated pair of fingertips ends the contact immediately.
-        if (rawRatio >= clearReleaseRatio) {
-            release()
+        if (rawRatio >= exitRatio) {
+            reset()
             return false
         }
-
-        if (rawRatio >= exitRatio) {
-            releaseFrames++
-            val required = if (dragging) draggingReleaseFramesRequired else releaseFramesRequired
-            if (releaseFrames >= required) release()
-        } else {
-            releaseFrames = 0
-        }
-        return active
-    }
-
-    private fun release() {
-        active = false
-        enterFrames = 0
-        releaseFrames = 0
-        missingFrames = 0
+        return true
     }
 
     fun reset(): Boolean {
-        release()
+        active = false
+        enterFrames = 0
         return false
     }
+
+    fun isActive(): Boolean = active
 }
 
 
@@ -237,9 +198,9 @@ class PinchRatioFilter(
  */
 class ContactClickController(
     private val enterFramesRequired: Int = 2,
-    private val releaseFramesRequired: Int = 3
+    private val releaseFramesRequired: Int = 2
 ) {
-    private var armed = false
+    private var armed = true
     private var contactFrames = 0
     private var releaseFrames = 0
 

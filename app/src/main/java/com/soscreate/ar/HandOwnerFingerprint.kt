@@ -59,3 +59,36 @@ object HandOwnerFingerprint {
         return sqrt(dx * dx + dy * dy + dz * dz)
     }
 }
+
+
+/**
+ * Selects only hands that match a saved owner profile. At most one hand per
+ * MediaPipe handedness label is returned: the closest profile match wins.
+ * This is a convenience identity filter, not a biometric security boundary.
+ */
+object OwnerHandSelection {
+    fun matchingIndices(
+        handednessLabels: List<String>,
+        candidateFingerprints: List<FloatArray?>,
+        ownerProfiles: Map<String, FloatArray?>,
+        maximumDifference: Float = 0.12f
+    ): List<Int> {
+        require(maximumDifference > 0f)
+        val selected = mutableListOf<Int>()
+        ownerProfiles.forEach { (side, reference) ->
+            if (reference == null) return@forEach
+            val best = candidateFingerprints.indices
+                .filter { index ->
+                    handednessLabels.getOrNull(index) == side &&
+                        candidateFingerprints.getOrNull(index) != null
+                }
+                .map { index ->
+                    index to HandOwnerFingerprint.difference(reference, candidateFingerprints[index]!!)
+                }
+                .filter { it.second.isFinite() && it.second <= maximumDifference }
+                .minByOrNull { it.second }
+            if (best != null) selected += best.first
+        }
+        return selected.distinct().sorted()
+    }
+}
