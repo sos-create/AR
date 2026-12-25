@@ -67,16 +67,15 @@ jobs:
           test -s "$APK_SOURCE"
           cp "$APK_SOURCE" "$APK_FILE"
 
-          # Create/find the release through the authenticated API so it is published,
-          # not left as an inaccessible draft with an untagged download URL.
-          RELEASE_ID="$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --jq ".[] | select(.tag_name == \"$TAG\") | .id" | head -n1)"
-          if [ -z "$RELEASE_ID" ]; then
-            RELEASE_ID="$(gh api --method POST "repos/$GITHUB_REPOSITORY/releases" \
-              -f tag_name="$TAG" \
-              -f target_commitish="$GITHUB_SHA" \
-              -f name="AR Headset ${VERSION}" \
-              -f body="Установка: скачай AR-Headset-${VERSION}.apk и открой его на Android. Модель жестов встроена в APK. ZIP-архив не требуется." \
-              -F draft=false -F prerelease=false --jq .id)"
+          # A version bump runs this block once. Check the remote tag with git (not
+          # the Releases API, which may be restricted for the Actions token).
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_FILE" --clobber
+            gh release edit "$TAG" --draft=false
+          else
+            gh release create "$TAG" "$APK_FILE" \
+              --target "$GITHUB_SHA" \
+              --title "AR Headset ${VERSION}" \
+              --notes "Установка: скачай AR-Headset-${VERSION}.apk и открой его на Android. Модель жестов встроена в APK. ZIP-архив не требуется." \
+              --draft=false
           fi
-          gh release upload "$TAG" "$APK_FILE" --clobber
-          gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" -F draft=false
