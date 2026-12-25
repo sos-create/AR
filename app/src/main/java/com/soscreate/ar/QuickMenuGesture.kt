@@ -5,6 +5,8 @@ package com.soscreate.ar
  * separate from Pointing_Click, so extending the thumb in any direction can remain a click.
  */
 object QuickMenuGesture {
+    private const val MIN_OPEN_PALM_CONFIDENCE = 0.74f
+
     fun isAnatomicalRightHand(mediaPipeLabel: String, unmirroredBackCamera: Boolean = true): Boolean {
         // MediaPipe handedness labels assume a mirrored selfie image. The rear camera
         // is not mirrored, so swap Left/Right to recover anatomical handedness.
@@ -26,7 +28,10 @@ object QuickMenuGesture {
             points.size < 21 || worldPoints.size < 21
         ) return false
 
-        return HandPoseClassifier.classify(worldPoints, points) == "Open_Palm"
+        val prediction = HandPoseClassifier.classifyWithConfidence(worldPoints, points)
+            ?: HandPoseClassifier.classifyWithConfidence(points, points)
+        return prediction?.name == "Open_Palm" &&
+            prediction.confidence >= MIN_OPEN_PALM_CONFIDENCE
     }
 }
 

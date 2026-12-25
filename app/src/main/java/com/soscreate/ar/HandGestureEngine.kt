@@ -77,6 +77,13 @@ class HandGestureEngine(
     private val pinchButtonController = PinchButtonController()
     private val contactClickController = ContactClickController()
     private val leftFistScrollController = LeftFistScrollController()
+    private val leftFistPoseGate = PoseActivationGate(
+        targetGesture = "Closed_Fist",
+        enterFramesRequired = 2,
+        releaseFramesRequired = 2,
+        immediateReleaseGestures = setOf("Open_Palm"),
+        minConfidence = 0.68f
+    )
     private val quickMenuHoldDetector = QuickMenuHoldDetector(3_000L, 180L)
 
     private var calibrationActive = ARSettings.isOwnerHandCalibrationRequested(appContext)
@@ -363,11 +370,21 @@ class HandGestureEngine(
             val modelGesture = categories.getOrNull(originalIndex)?.firstOrNull()
             val modelName = modelGesture?.categoryName().orEmpty()
             val modelScore = modelGesture?.score() ?: 0f
-            val fistClosed = when (leftPrediction?.name) {
-                "Closed_Fist" -> leftPrediction.confidence >= 0.50f
-                "Open_Palm" -> false
-                else -> modelName == "Closed_Fist" && modelScore >= 0.60f
+            val modelPrediction = if (
+                modelName.isNotBlank() && modelName != "None" &&
+                modelScore >= HandGestureLogic.MIN_GESTURE_CONFIDENCE
+            ) GesturePrediction(modelName, modelScore) else null
+
+            // A clear open-palm result is a safe release signal. Otherwise the geometric
+            // 3D pose wins, and MediaPipe is used as a fallback only when geometry is invalid.
+            val leftFistEvidence = when {
+                modelPrediction?.name == "Open_Palm" && modelPrediction.confidence >= 0.72f ->
+                    modelPrediction
+                leftPrediction != null -> leftPrediction
+                modelPrediction?.name == "Closed_Fist" -> modelPrediction
+                else -> null
             }
+            val fistClosed = leftFistPoseGate.update(leftFistEvidence, handPresent = true)
             val palmIndices = intArrayOf(0, 5, 9, 13, 17)
             val palmY = if (palmIndices.all { it < leftImagePoints.size }) {
                 val centerX = palmIndices.map { leftImagePoints[it].x }.average().toFloat()
@@ -376,6 +393,7 @@ class HandGestureEngine(
             } else Float.NaN
             leftFistScrollController.update(fistClosed, palmY)
         } else {
+            leftFistPoseGate.reset()
             leftFistScrollController.update(fistClosed = false, palmY = Float.NaN)
         }
 
@@ -495,11 +513,10 @@ class HandGestureEngine(
         ) ?: HandPoseClassifier.classifyWithConfidence(imageHandPoints, imageHandPoints)
         val mediaPipePrediction = mediaPipeGesture.takeIf { it.isNotBlank() }
             ?.let { GesturePrediction(it, categoryScore.coerceIn(0f, 1f)) }
-        val prediction = when {
-            landmarkPrediction != null && landmarkPrediction.confidence >= 0.50f -> landmarkPrediction
-            mediaPipePrediction != null -> mediaPipePrediction
-            else -> landmarkPrediction
-        }
+        val prediction = GesturePredictionResolver.choose(
+            landmarkPrediction = landmarkPrediction,
+            mediaPipePrediction = mediaPipePrediction
+        )
         val stableGesture = if (allowActions) gestureConfidenceFilter.update(prediction) else {
             gestureConfidenceFilter.reset()
             ""
@@ -640,6 +657,7 @@ class HandGestureEngine(
         thumbCursorFilter.reset()
         activeHandSide = ""
         leftFistScrollController.reset()
+        leftFistPoseGate.reset()
         gestureConfidenceFilter.reset()
         pinchRatioFilter.reset()
         contactClickController.reset()
@@ -681,6 +699,7 @@ class HandGestureEngine(
         pinchButtonController.reset()
         contactClickController.reset()
         leftFistScrollController.reset()
+        leftFistPoseGate.reset()
         quickMenuHoldDetector.reset()
         runCatching { recognizer?.close() }
         recognizer = null
