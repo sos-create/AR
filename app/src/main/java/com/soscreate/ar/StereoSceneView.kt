@@ -280,8 +280,21 @@ class StereoSceneView(
                 } else {
                     if (!keyboard.independentlyPositioned) {
                         keyboard.anchorYaw = parent.anchorYaw
-                        keyboard.anchorPitch = SpatialAnchorLogic.clampAnchorPitch(parent.anchorPitch - KEYBOARD_PITCH_OFFSET)
                         keyboard.distance = (parent.distance * 0.90f).coerceIn(0.75f, 6f)
+                        val worldAnchor = SpatialKeyboardAnchor.below(parent)
+                        if (worldAnchor != null) {
+                            keyboard.anchorPitch = parent.anchorPitch
+                            keyboard.worldAnchored = true
+                            keyboard.anchorX = worldAnchor[0]
+                            keyboard.anchorY = worldAnchor[1]
+                            keyboard.anchorZ = worldAnchor[2]
+                        } else {
+                            keyboard.anchorPitch = SpatialAnchorLogic.clampAnchorPitch(parent.anchorPitch - KEYBOARD_PITCH_OFFSET)
+                            keyboard.worldAnchored = false
+                            keyboard.anchorX = Float.NaN
+                            keyboard.anchorY = Float.NaN
+                            keyboard.anchorZ = Float.NaN
+                        }
                     }
                 }
             }
@@ -676,7 +689,9 @@ class StereoSceneView(
                 scale = state.scale.coerceIn(0.65f, 1.80f),
                 distance = state.distance,
                 curvature = 0.04f,
-                headLocked = state.headLocked
+                headLocked = state.headLocked,
+                worldAnchored = state.worldAnchored,
+                anchorX = state.anchorX, anchorY = state.anchorY, anchorZ = state.anchorZ
             )
         }
         if (spatialWindows.none { it.displayId == state.displayId }) return null
@@ -721,33 +736,52 @@ class StereoSceneView(
             kotlin.math.cos(p).toFloat(), (kotlin.math.cos(y) * kotlin.math.sin(p)).toFloat())
     }
 
-    private fun createSpatialKeyboardState(window: VrSpatialWindow) = VrSpatialKeyboardState(
-        displayId = window.displayId,
-        anchorYaw = window.anchorYaw,
-        anchorPitch = SpatialAnchorLogic.clampAnchorPitch(window.anchorPitch - KEYBOARD_PITCH_OFFSET),
-        distance = (window.distance * 0.90f).coerceIn(0.75f, 6f),
-        scale = KEYBOARD_DEFAULT_SCALE,
-        // The keybed counter-moves against pitch so it remains at the same room angle
-        // when the user looks down to type and then raises their head.
-        headLocked = false,
-        worldAnchored = false
-    )
+    private fun createSpatialKeyboardState(window: VrSpatialWindow): VrSpatialKeyboardState {
+        val worldAnchor = SpatialKeyboardAnchor.below(window)
+        return VrSpatialKeyboardState(
+            displayId = window.displayId,
+            anchorYaw = window.anchorYaw,
+            anchorPitch = if (worldAnchor != null) window.anchorPitch
+                else SpatialAnchorLogic.clampAnchorPitch(window.anchorPitch - KEYBOARD_PITCH_OFFSET),
+            distance = (window.distance * 0.90f).coerceIn(0.75f, 6f),
+            scale = KEYBOARD_DEFAULT_SCALE,
+            headLocked = false,
+            worldAnchored = worldAnchor != null,
+            anchorX = worldAnchor?.get(0) ?: Float.NaN,
+            anchorY = worldAnchor?.get(1) ?: Float.NaN,
+            anchorZ = worldAnchor?.get(2) ?: Float.NaN
+        )
+    }
 
-    private fun createBrowserKeyboardState() = VrSpatialKeyboardState(
-        displayId = BROWSER_KEYBOARD_DISPLAY_ID,
-        anchorYaw = panelAnchorYaw,
-        anchorPitch = (panelAnchorPitch - KEYBOARD_PITCH_OFFSET).coerceIn(-38f, 38f),
-        distance = 2.35f,
-        scale = KEYBOARD_DEFAULT_SCALE,
-        headLocked = false
-    )
+    private fun createBrowserKeyboardState(): VrSpatialKeyboardState {
+        val worldAnchor = browserSpatialWindow()?.let { SpatialKeyboardAnchor.below(it) }
+        return VrSpatialKeyboardState(
+            displayId = BROWSER_KEYBOARD_DISPLAY_ID,
+            anchorYaw = panelAnchorYaw,
+            anchorPitch = if (worldAnchor != null) panelAnchorPitch
+                else (panelAnchorPitch - KEYBOARD_PITCH_OFFSET).coerceIn(-38f, 38f),
+            distance = 2.35f,
+            scale = KEYBOARD_DEFAULT_SCALE,
+            headLocked = false,
+            worldAnchored = worldAnchor != null,
+            anchorX = worldAnchor?.get(0) ?: Float.NaN,
+            anchorY = worldAnchor?.get(1) ?: Float.NaN,
+            anchorZ = worldAnchor?.get(2) ?: Float.NaN
+        )
+    }
 
     private fun syncBrowserKeyboardAnchor() {
         val keyboard = spatialKeyboard?.takeIf { it.displayId == BROWSER_KEYBOARD_DISPLAY_ID } ?: return
         if (keyboard.independentlyPositioned) return
         keyboard.anchorYaw = panelAnchorYaw
-        keyboard.anchorPitch = (panelAnchorPitch - KEYBOARD_PITCH_OFFSET).coerceIn(-38f, 38f)
         keyboard.headLocked = false
+        val worldAnchor = browserSpatialWindow()?.let { SpatialKeyboardAnchor.below(it) }
+        keyboard.worldAnchored = worldAnchor != null
+        keyboard.anchorPitch = if (worldAnchor != null) panelAnchorPitch
+            else (panelAnchorPitch - KEYBOARD_PITCH_OFFSET).coerceIn(-38f, 38f)
+        keyboard.anchorX = worldAnchor?.get(0) ?: Float.NaN
+        keyboard.anchorY = worldAnchor?.get(1) ?: Float.NaN
+        keyboard.anchorZ = worldAnchor?.get(2) ?: Float.NaN
     }
 
     /** Browser's WebView is not a virtual display: its keybed is drawn directly in this scene. */
