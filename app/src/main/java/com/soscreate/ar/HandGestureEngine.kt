@@ -253,9 +253,11 @@ class HandGestureEngine(
                 allowActions = true,
                 capturedAtMs = capturedAtMs
             )
-        } catch (error: Exception) {
+        } catch (error: Throwable) {
+            // MediaPipe may surface native/runtime failures as Error subclasses as well as
+            // Exceptions. Keep a single bad frame from killing the inference worker.
             publishNoHands()
-            onStatus("Ошибка распознавания рук: " + (error.message ?: "неизвестно"))
+            onStatus("Ошибка распознавания рук: " + (error.message ?: error.javaClass.simpleName))
         } finally {
             mpImage?.close()
         }

@@ -95,11 +95,12 @@ class CameraFeed(
                                 if (bitmap != null) {
                                     lastFrameTime = now
 
-                                    // Publish the camera frame immediately. A slow or failed
-                                    // MediaPipe inference must not freeze the visible background.
+                                    // Copy the source bitmap for MediaPipe BEFORE publishing it.
+                                    // publishFrame transfers ownership to an asynchronous latest-frame
+                                    // queue which may recycle a replaced bitmap as soon as the UI lags.
                                     val capturedAtMs = captureTimeMs(image.imageInfo.timestamp)
-                                    onFrame(bitmap)
                                     submitInference(bitmap, capturedAtMs)
+                                    onFrame(bitmap)
 
                                     if (!firstFrameReported) {
                                         firstFrameReported = true

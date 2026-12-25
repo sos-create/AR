@@ -189,8 +189,10 @@ class ArCoreCameraFeed(
                         val bitmap = image.use { toBitmap(it) }
                         if (bitmap != null) {
                             lastFrameTimeMs = nowMs
-                            onFrame(bitmap)
+                            // submitInference takes its own bitmap copy synchronously. Do that
+                            // before onFrame transfers this bitmap to the asynchronous UI queue.
                             submitInference(bitmap, nowMs)
+                            onFrame(bitmap)
                         }
                     }
                 }
