@@ -40,6 +40,7 @@ class HeadPoseTracker(
     private var initialized = false
     private var baseYaw = 0f
     private var basePitch = 0f
+    private var baseRoll = 0f
     private var filteredYaw = 0f
     private var filteredPitch = 0f
     private var filteredRoll = 0f
