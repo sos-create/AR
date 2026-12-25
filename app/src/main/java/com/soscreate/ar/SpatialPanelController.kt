@@ -271,7 +271,7 @@ object SpatialPanelController {
         }
         context?.getSharedPreferences("spatial_window_poses", Context.MODE_PRIVATE)
             ?.edit()
-            ?.putString("pose_" + runtime.window.packageName, "$yaw,\${runtime.window.anchorPitch},\${runtime.window.scale},$headLocked")
+            ?.putString("pose_" + runtime.window.packageName, "$yaw,${runtime.window.anchorPitch},${runtime.window.scale},$headLocked")
             ?.apply()
         publish()
     }
