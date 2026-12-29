@@ -43,7 +43,8 @@ object HandGestureLogic {
 
     fun describeGesture(name:String):String=when(name){
         "RAY" -> "Рука наведена · указательный луч"
-        "PINCH" -> "Два касания пальцев · нажатие"
+        "PINCH" -> "Указательный + большой · нажатие"
+        "AIM_TOGGLE" -> "Большой + мизинец · прицел вкл/выкл"
         "PINCH_DRAG" -> "Удержание · перетаскивание"
         "PALM_GRAB" -> "Кулак · захват окна"
         "PALM_PINCH" -> "Щипок ладонью · системное меню"
