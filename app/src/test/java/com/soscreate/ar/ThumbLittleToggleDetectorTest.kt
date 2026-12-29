@@ -43,6 +43,7 @@ class ThumbLittleToggleDetectorTest {
         points[5] = HandPoint(-0.5f, 0f, 0f)
         points[17] = HandPoint(0.5f, 0f, 0f)
         points[4] = HandPoint(0f, 0f, 0f)
+        points[8] = HandPoint(0.75f, 0f, 0f)
         points[20] = HandPoint(dx, dy, dz)
         return points
     }
