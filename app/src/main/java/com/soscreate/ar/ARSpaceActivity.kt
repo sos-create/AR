@@ -60,7 +60,7 @@ class ARSpaceActivity : ComponentActivity(), ARTrackingRuntime.Listener {
                 WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
         )
         // Upgrade existing installs that still had the browser stored in room coordinates.
-        ARSettings.setPanelHeadLocked(this, true)
+        ARSettings.setPanelHeadLocked(this, false)
 
         root = FrameLayout(this)
 
@@ -275,7 +275,9 @@ class ARSpaceActivity : ComponentActivity(), ARTrackingRuntime.Listener {
     }
 
     private fun openBrowser(requestedUrl: String? = null) {
+        val wasVisible = browserVisible
         browserVisible = true
+        if (!wasVisible) scene.resetPanel()
         webView.visibility = View.VISIBLE
         scene.setBrowserKeyboardVisible(true)
         scene.clearPanelFrame()

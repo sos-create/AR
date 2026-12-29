@@ -171,7 +171,7 @@ object SpatialPanelController {
             anchorPitch = if (cameraPose != null) cameraPose.pitch else headPitch,
             scale = (savedScale ?: 1f).coerceIn(0.55f, 1.6f),
             distance = distance,
-            headLocked = cameraPose == null,
+            headLocked = false,
             worldAnchored = cameraPose != null,
             anchorX = if (cameraPose != null && worldDirection != null) cameraPose.x + worldDirection.x * distance else Float.NaN,
             anchorY = if (cameraPose != null && worldDirection != null) cameraPose.y + worldDirection.y * distance else Float.NaN,

@@ -131,7 +131,7 @@ object ARSettings {
             ownerHandProfile(context, "Right") != null
 
     fun isPanelHeadLocked(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_PANEL_HEAD_LOCKED, true)
+        prefs(context).getBoolean(KEY_PANEL_HEAD_LOCKED, false)
 
     fun setPanelHeadLocked(context: Context, locked: Boolean) {
         prefs(context).edit().putBoolean(KEY_PANEL_HEAD_LOCKED, locked).apply()
