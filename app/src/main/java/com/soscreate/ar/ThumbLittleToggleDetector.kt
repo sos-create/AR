@@ -56,8 +56,12 @@ class ThumbLittleToggleDetector(
         if (points.size < 21) return null
         val palmWidth = distance(points[5], points[17])
         if (!palmWidth.isFinite() || palmWidth < 0.0001f) return null
-        val gap = distance(points[4], points[20]) / palmWidth
-        return gap.takeIf { it.isFinite() && it in 0f..3f }
+        val thumbLittleGap = distance(points[4], points[20]) / palmWidth
+        val thumbIndexGap = distance(points[4], points[8]) / palmWidth
+        // The little finger must be the closer contact. This gives index/thumb click
+        // priority when the two pinches are visually close or the hand is partly curled.
+        if (!thumbIndexGap.isFinite() || thumbLittleGap + 0.06f >= thumbIndexGap) return null
+        return thumbLittleGap.takeIf { it.isFinite() && it in 0f..3f }
     }
 
     private fun distance(a: HandPoint, b: HandPoint): Float {
