@@ -163,6 +163,7 @@ class StereoSceneView(
     private var pointerX = 0.5f
     private var pointerY = 0.5f
     private var pointerVisible = false
+    private var gazeReticleEnabled = true
     private var pointerWorldAim: WorldAim? = null
     private val worldAimFilters = HashMap<String, AngularAimFilter>()
     private var activeAimHandSide = ""
@@ -190,7 +191,7 @@ class StereoSceneView(
             val enabled = value != null
             if (enabled != wasVisible) {
                 keyboardPitchTrackingActive = enabled
-                pitch = headPitchGate.setEnabled(enabled, rawHeadPitch)
+                pitch = rawHeadPitch
                 onKeyboardPitchTrackingChanged?.invoke(enabled)
             }
         }
@@ -328,6 +329,7 @@ class StereoSceneView(
         } else {
             rawHeadPitch = pitch
         }
+        updateGazeAim()
         postInvalidateOnAnimation()
     }
 
@@ -391,9 +393,10 @@ class StereoSceneView(
         rawHeadPitch = alignedPitch
         yaw = alignedYaw
         roll = alignedRoll
-        pitch = if (keyboardPitchTrackingActive) {
-            headPitchGate.output(rawHeadPitch, ARSettings.keyboardPitchSensitivity(context))
-        } else alignedPitch
+        // Keep full head pitch for spatial projection; a visible keyboard must not
+        // freeze the vertical component of the user's gaze.
+        pitch = alignedPitch
+        updateGazeAim()
         postInvalidateOnAnimation()
     }
 
@@ -509,53 +512,71 @@ class StereoSceneView(
     private val keyboardGrabSmoother = SpatialDragSmoother()
 
     fun onHandInput(input: HandInput) {
-        pointerX = input.x
-        pointerY = input.y
-        pointerVisible = input.handCount > 0
-        thumbContactActive = input.pinch
-        if (input.buttonSignal == "CLICK") {
-            // Freeze the click reticle at the exact world-space surface point that was hit.
-            // On 3DoF-only devices the normalized click coordinates below remain fixed instead.
-            val now = android.os.SystemClock.elapsedRealtime()
-            clickMarkerX = input.x
-            clickMarkerY = input.y
-            clickMarkerUntilMs = now + 420L
+        if (sceneKind == SceneKind.SPACE) {
+            // In headset mode the hand is only a button; gaze always comes from the head pose.
+            pointerX = 0.5f
+            pointerY = 0.5f
+            thumbContactActive = false
+            if (input.reticleTogglePressed) {
+                gazeReticleEnabled = !gazeReticleEnabled
+                if (!gazeReticleEnabled) {
+                    clickMarkerUntilMs = 0L
+                    worldClickAnchor.clear()
+                }
+            }
+            pointerVisible = gazeReticleEnabled
+            updateGazeAim()
+            if (input.buttonSignal == "CLICK" && gazeReticleEnabled) {
+                val now = android.os.SystemClock.elapsedRealtime()
+                clickMarkerX = 0.5f
+                clickMarkerY = 0.5f
+                clickMarkerUntilMs = now + 420L
+                worldClickAnchor.latch(captureWorldClickPoint(), clickMarkerUntilMs)
+            }
+        } else {
+            pointerX = input.x
+            pointerY = input.y
+            pointerVisible = input.handCount > 0
+            thumbContactActive = input.pinch
+            if (input.buttonSignal == "CLICK") {
+                val now = android.os.SystemClock.elapsedRealtime()
+                clickMarkerX = input.x
+                clickMarkerY = input.y
+                clickMarkerUntilMs = now + 420L
+            }
+            val rawAim = when {
+                input.worldYaw != null && input.worldPitch != null -> WorldAim(input.worldYaw, input.worldPitch)
+                input.worldRay != null -> input.worldRay.toAim()
+                else -> null
+            }
+            val aimTimeMs = input.capturedAtMs.takeIf { it > 0L } ?: android.os.SystemClock.elapsedRealtime()
+            pointerWorldAim = rawAim?.let { aim ->
+                worldAimFilters.getOrPut("pointer") {
+                    AngularAimFilter(
+                        minCutoffHz = 3.0f,
+                        beta = 1.15f,
+                        derivativeCutoffHz = 2.2f,
+                        speedFloorDegreesPerSecond = 2.5f,
+                        deadZoneDegrees = 0.16f,
+                        outlierJumpDegrees = 32f
+                    )
+                }.filter(aim, aimTimeMs)
+            }
+            pointerWorldRay = input.worldRay?.let { ray ->
+                pointerWorldAim?.let { ray.withAim(it) } ?: ray
+            }
+            if (input.handCount == 0) {
+                worldAimFilters.values.forEach { it.reset() }
+                activeAimHandSide = ""
+            }
+            if (input.buttonSignal == "CLICK") {
+                worldClickAnchor.latch(null, clickMarkerUntilMs)
+            }
         }
 
         detectedHandCount = input.handCount
         detectedGesture = input.gesture
-        // Keep the capture-time spatial ray produced by the hand tracker. ARCore rays
-        // include camera translation and are required to hit room-anchored windows;
-        // the angle-only aim remains the fallback for sensor-only 3DoF tracking.
-        val rawAim = when {
-            input.worldYaw != null && input.worldPitch != null -> WorldAim(input.worldYaw, input.worldPitch)
-            input.worldRay != null -> input.worldRay.toAim()
-            else -> null
-        }
-        val aimTimeMs = input.capturedAtMs.takeIf { it > 0L } ?: android.os.SystemClock.elapsedRealtime()
-        pointerWorldAim = rawAim?.let { aim ->
-            worldAimFilters.getOrPut("pointer") {
-                AngularAimFilter(
-                    minCutoffHz = 3.0f,
-                    beta = 1.15f,
-                    derivativeCutoffHz = 2.2f,
-                    speedFloorDegreesPerSecond = 2.5f,
-                    deadZoneDegrees = 0.16f,
-                    outlierJumpDegrees = 32f
-                )
-            }.filter(aim, aimTimeMs)
-        }
-        pointerWorldRay = input.worldRay?.let { ray ->
-            pointerWorldAim?.let { ray.withAim(it) } ?: ray
-        }
-        if (input.handCount == 0) {
-            worldAimFilters.values.forEach { it.reset() }
-            activeAimHandSide = ""
-        }
-        if (input.buttonSignal == "CLICK") {
-            worldClickAnchor.latch(null, clickMarkerUntilMs)
-        }
-        quickMenuProgress = input.quickMenuProgress.coerceIn(0f, 1f)
+        quickMenuProgress = 0f
         if (sceneKind != SceneKind.SPACE && input.quickMenuOpened) {
             quickMenuVisible = true
             quickAppsPage = 0
@@ -567,8 +588,9 @@ class StereoSceneView(
         twoHandsDetected = input.handCount >= 2
 
         if (input.handCount == 0) {
-            // A lost owner hand must never leave a virtual touch held down.
-            spatialTouchDisplayId?.let { onSpatialWindowTouch?.invoke(it, MotionEvent.ACTION_CANCEL, lastSpatialTouchX, lastSpatialTouchY) }
+            spatialTouchDisplayId?.let {
+                onSpatialWindowTouch?.invoke(it, MotionEvent.ACTION_CANCEL, lastSpatialTouchX, lastSpatialTouchY)
+            }
             spatialTouchDisplayId = null
             grabbedSpatialWindowId = null
             spatialGrabMode = SpatialGrabMode.NONE
@@ -581,7 +603,13 @@ class StereoSceneView(
         }
 
         when (input.buttonSignal) {
-            "CLICK" -> dispatchPanelTap(input.x, input.y)
+            "CLICK" -> {
+                if (sceneKind == SceneKind.SPACE) {
+                    if (gazeReticleEnabled) dispatchPanelTap(0.5f, 0.5f)
+                } else {
+                    dispatchPanelTap(input.x, input.y)
+                }
+            }
             "DOWN" -> if (sceneKind == SceneKind.SPACE && !quickMenuVisible) beginPanelGrab(input.x, input.y)
             "UP" -> finishPanelGrab()
         }
@@ -589,12 +617,29 @@ class StereoSceneView(
             updatePanelGrab(input.x, input.y)
         }
 
-        lastHandX = input.x
-        lastHandY = input.y
-
-        // Recenter and exit are explicit UI/system controls; old ad-hoc hand poses are removed.
+        lastHandX = if (sceneKind == SceneKind.SPACE) 0.5f else input.x
+        lastHandY = if (sceneKind == SceneKind.SPACE) 0.5f else input.y
         lastGesture = input.gesture
         postInvalidateOnAnimation()
+    }
+
+    private fun updateGazeAim() {
+        if (sceneKind != SceneKind.SPACE) return
+        pointerX = 0.5f
+        pointerY = 0.5f
+        val camera = worldCameraPose
+        if (camera != null) {
+            val forward = camera.forward
+            pointerWorldRay = WorldRay(
+                camera.x, camera.y, camera.z,
+                forward.x, forward.y, forward.z
+            )
+            pointerWorldAim = camera.toAim()
+        } else {
+            pointerWorldRay = null
+            pointerWorldAim = WorldAim(yaw, pitch)
+        }
+        pointerVisible = gazeReticleEnabled
     }
 
     private data class SpatialWindowHit(
@@ -1339,7 +1384,7 @@ class StereoSceneView(
 
         drawHandSkeleton(canvas, eye)
         drawPointer(canvas, eye, leftEye)
-        drawThumbAnchor(canvas, eye)
+        if (sceneKind != SceneKind.SPACE) drawThumbAnchor(canvas, eye)
         canvas.drawRoundRect(eye, dp(8f), dp(8f), borderPaint)
         canvas.restoreToCount(clipSave)
     }
@@ -2211,6 +2256,22 @@ class StereoSceneView(
 
     private fun drawPointer(canvas: Canvas, eye: RectF, leftEye: Boolean) {
         val now = android.os.SystemClock.elapsedRealtime()
+        if (sceneKind == SceneKind.SPACE) {
+            if (!gazeReticleEnabled) return
+            val centerX = eye.centerX()
+            val centerY = eye.centerY()
+            val pressed = now < clickMarkerUntilMs
+            fillPaint.color = if (pressed) Color.argb(105, 255, 181, 65)
+                else Color.argb(72, 139, 124, 255)
+            canvas.drawCircle(centerX, centerY, dp(if (pressed) 16f else 13f), fillPaint)
+            fillPaint.color = if (pressed) Color.rgb(255, 213, 122) else Color.WHITE
+            canvas.drawCircle(centerX, centerY, dp(3.8f), fillPaint)
+            if (pressed) {
+                thumbAnchorRingPaint.strokeWidth = dp(2f)
+                canvas.drawCircle(centerX, centerY, dp(9f), thumbAnchorRingPaint)
+            }
+            return
+        }
         val frozenWorldPoint = worldClickAnchor.current(now)
         if (!pointerVisible && frozenWorldPoint == null && now >= clickMarkerUntilMs) return
         val worldAim = pointerWorldAim
