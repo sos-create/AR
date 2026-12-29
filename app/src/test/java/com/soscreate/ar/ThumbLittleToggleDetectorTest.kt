@@ -16,8 +16,9 @@ class ThumbLittleToggleDetectorTest {
         assertFalse(detector.update(touching))
         assertFalse(detector.update(touching))
         assertFalse(detector.update(open))
-        assertFalse(detector.isContactActive())
+        assertTrue(detector.isContactActive())
         assertFalse(detector.update(open))
+        assertFalse(detector.isContactActive())
         assertFalse(detector.update(touching))
         assertTrue(detector.update(touching))
     }
